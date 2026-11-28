@@ -110,7 +110,9 @@ export default function ApplicationDetailPage() {
   } catch { /* ignore */ }
 
   const isTaker = app.claimed_by === user?.discord_id;
-  const canWrite = isTaker || isOwner;
+  // После принятия/отклонения чат доступен только для чтения.
+  const chatClosed = app.status === 'approved' || app.status === 'rejected';
+  const canWrite = !chatClosed && (isTaker || isOwner);
   const canDecide = isAdmin && !!app.claimed_by && (isTaker || isOwner);
   const messages: any[] = asArray(chat?.messages);
 
@@ -226,7 +228,11 @@ export default function ApplicationDetailPage() {
           })}
           {messages.length === 0 && <p className="text-sm text-gray-500">Пока тихо.</p>}
         </div>
-        {canWrite ? (
+        {chatClosed ? (
+          <p className="text-sm text-gray-500">
+            Переписка закрыта: заявка {app.status === 'approved' ? 'принята' : 'отклонена'}.
+          </p>
+        ) : canWrite ? (
           <div className="flex gap-2">
             <input
               value={text}

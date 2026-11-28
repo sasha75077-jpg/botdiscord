@@ -428,6 +428,11 @@ apps.post('/:guildId/applications/:id/messages', async (c) => {
   ).bind(id, guildId).first()
   if (!row) return c.json({ error: 'Not found' }, 404)
 
+  // После решения заявки переписка на сайте закрыта для всех, включая владельца.
+  if (row.status !== 'pending') {
+    return c.json({ error: 'Переписка закрыта: заявка уже принята или отклонена' }, 409)
+  }
+
   const role = roleOf(u)
   const isTaker = row.claimed_by === u.discord_id
   const isPrivileged = role === 'owner'
