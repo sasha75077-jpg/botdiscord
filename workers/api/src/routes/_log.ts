@@ -8,8 +8,17 @@ export interface Caller {
 
 // Роль «Управление премиями и контрактами» задаётся только на странице «Роли».
 export const MANAGE_ROLE_KEY = 'bonus_manage_role_ids'
-// Отдельный канал для логов решений премий и удаления контрактов.
-export const LOG_CHANNEL_KEY = 'action_log_channel_id'
+
+// Три независимых канала логов. Старый ключ остаётся fallback-ом, чтобы
+// включённые логи не терялись до выбора новых каналов на странице «Журнал действий».
+export type LogKind = 'bonus' | 'contract' | 'contract_delete'
+const LOG_CHANNEL_KEYS: Record<LogKind, string> = {
+  bonus: 'bonus_action_log_channel_id',
+  contract: 'contract_action_log_channel_id',
+  contract_delete: 'contract_delete_log_channel_id',
+}
+export const LEGACY_LOG_CHANNEL_KEY = 'action_log_channel_id'
+export const LOG_CHANNEL_SETTING_KEYS = Object.values(LOG_CHANNEL_KEYS)
 
 export async function getSetting(env: Env, guildId: string, key: string): Promise<string> {
   try {
@@ -108,9 +117,12 @@ export interface LogEmbed {
   fields?: Array<{ name: string; value: string; inline?: boolean }>
 }
 
-export async function postLogEmbed(env: Env, guildId: string, embed: LogEmbed): Promise<boolean> {
+export async function postLogEmbed(env: Env, guildId: string, embed: LogEmbed, kind: LogKind): Promise<boolean> {
   try {
-    const channelId = (await getSetting(env, guildId, LOG_CHANNEL_KEY)).trim()
+    const channelId = (
+      (await getSetting(env, guildId, LOG_CHANNEL_KEYS[kind])).trim() ||
+      (await getSetting(env, guildId, LEGACY_LOG_CHANNEL_KEY)).trim()
+    )
     if (!/^\d+$/.test(channelId) || !env.DISCORD_BOT_TOKEN) return false
     const payload = {
       embeds: [{

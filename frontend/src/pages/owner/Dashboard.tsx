@@ -114,8 +114,8 @@ export default function OwnerDashboard() {
         ) : (
           <div className="space-y-3">
             {guildsList?.map((guild: any) => (
+              <div key={guild.guild_id} className="space-y-2">
               <Link
-                key={guild.guild_id}
                 to={`/guilds/${guild.guild_id}/roles`}
                 className="block"
               >
@@ -157,6 +157,13 @@ export default function OwnerDashboard() {
                   </div>
                 </div>
               </Link>
+              <Link
+                to={`/guilds/${guild.guild_id}/action-logs`}
+                className="inline-block text-sm text-primary-600 dark:text-primary-400 hover:underline"
+              >
+                Журнал действий →
+              </Link>
+              </div>
             ))}
           </div>
         )}

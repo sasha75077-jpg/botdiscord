@@ -478,9 +478,10 @@ contracts.put('/:guildId/contracts/:contractId', async (c) => {
     }
   }
   const data = await c.req.json<any>()
+  let row: any = null
   if (data.status) {
-    const row: any = await c.env.DB.prepare(
-      'SELECT claimed_by FROM contracts WHERE id = ? AND guild_id = ?'
+    row = await c.env.DB.prepare(
+      'SELECT * FROM contracts WHERE id = ? AND guild_id = ?'
     ).bind(contractId, guildId).first()
     if (!row) return c.json({ error: 'Contract not found' }, 404)
     if (!row.claimed_by) {
@@ -524,6 +525,39 @@ contracts.put('/:guildId/contracts/:contractId', async (c) => {
   await c.env.DB.prepare(
     `UPDATE contracts SET ${updates.join(', ')} WHERE guild_id = ? AND id = ?`
   ).bind(...params).run()
+
+  // Решение по контракту (принять/отклонить) — отдельный лог в D1 и Discord.
+  const newStatus = String(data.status || '').toLowerCase()
+  if ((newStatus === 'approved' || newStatus === 'rejected') && row && row.status !== newStatus) {
+    const action = newStatus === 'approved' ? 'contract_approve' : 'contract_reject'
+    const reason = String(data.reason || data.admin_notes || row.reject_reason || '').trim()
+    const actor = actorLabel(who)
+    await writeActionLog(c.env, guildId, {
+      action,
+      entity_type: 'contract',
+      entity_id: contractId,
+      actor_discord_id: who?.discord_id,
+      reason: newStatus === 'rejected' ? reason : null,
+      details: {
+        discord_id: row.discord_id,
+        contract_type: row.contract_type,
+        price: row.price,
+        claimed_by: row.claimed_by,
+      },
+    })
+    await postLogEmbed(c.env, guildId, {
+      title: newStatus === 'approved' ? '✅ Контракт принят (сайт)' : '❌ Контракт отклонён (сайт)',
+      color: newStatus === 'approved' ? 0x2ECC71 : 0xE74C3C,
+      fields: [
+        { name: 'Контракт', value: `#${contractId} • ${row.contract_type || '—'}`, inline: true },
+        { name: 'Статус', value: newStatus, inline: true },
+        { name: 'Сумма', value: String(row.price ?? 0), inline: true },
+        { name: 'Пользователь', value: row.discord_id ? `<@${row.discord_id}>` : '—', inline: false },
+        { name: 'Решил', value: actor, inline: false },
+        ...(newStatus === 'rejected' ? [{ name: 'Причина', value: clip(reason || '—'), inline: false }] : []),
+      ],
+    }, 'contract')
+  }
 
   return c.json({ message: 'Contract updated' })
 })
@@ -580,7 +614,7 @@ contracts.delete('/:guildId/contracts/:contractId', async (c) => {
       { name: 'Удалил', value: actor, inline: false },
       { name: 'Причина', value: clip(reason), inline: false },
     ],
-  })
+  }, 'contract_delete')
 
   return c.json({ message: 'Contract deleted', reason })
 })

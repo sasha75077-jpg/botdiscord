@@ -16,6 +16,7 @@ import DiscordCallbackPage from '@/pages/DiscordCallbackPage';
 import OwnerDashboard from '@/pages/owner/Dashboard';
 import OwnerSettingsPage from '@/pages/owner/SettingsPage';
 import RolesPage from '@/pages/RolesPage';
+import ActionLogsPage from '@/pages/ActionLogsPage';
 import ShowcasePage from '@/pages/ShowcasePage';
 import ShowcaseManagePage from '@/pages/owner/ShowcaseManagePage';
 import AdminDashboard from '@/pages/admin/Dashboard';
@@ -127,6 +128,7 @@ function App() {
           <Route path="/owner/showcase" element={<ShowcaseManagePage />} />
           <Route path="/prices" element={<PricesPage />} />
           <Route path="/guilds/:guildId/roles" element={<RolesPage />} />
+          <Route path="/guilds/:guildId/action-logs" element={<ActionLogsPage />} />
           <Route path="/guilds/:guildId/ranks" element={<RanksPage />} />
           <Route path="/guilds" element={<div>Guilds Management</div>} />
           <Route path="/guilds/:guildId" element={<div>Guild Details</div>} />
@@ -147,6 +149,8 @@ function App() {
           <Route path="/guilds/:guildId" element={<AdminDashboard />} />
           <Route path="/guilds/:guildId/roles" element={<RolesPage />} />
           <Route path="/roles" element={<RolesPage />} />
+          <Route path="/action-logs" element={<ActionLogsPage />} />
+          <Route path="/guilds/:guildId/action-logs" element={<ActionLogsPage />} />
           <Route path="/contracts" element={<ContractsPage />} />
           <Route path="/contracts/new" element={<NewContractPage />} />
           <Route path="/contracts/:id" element={<ContractDetailPage />} />

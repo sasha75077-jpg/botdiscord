@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Env } from '../index'
 import { verifyToken } from './auth'
 import { requireAuth } from './_auth'
+import { LOG_CHANNEL_SETTING_KEYS } from './_log'
 
 const guilds = new Hono<{ Bindings: Env }>()
 
@@ -91,7 +92,10 @@ guilds.put('/:guildId/settings', async (c) => {
     return c.json({ error: 'Admin access required' }, 403)
   }
   if (!isBot && role !== 'owner') {
-    const ownerOnly = ['panel_admin_role_ids', 'bonus_manage_role_ids', 'action_log_channel_id']
+    const ownerOnly = [
+      'panel_admin_role_ids', 'bonus_manage_role_ids', 'action_log_channel_id',
+      ...LOG_CHANNEL_SETTING_KEYS,
+    ]
     if (ownerOnly.some((key) => key in settings)) {
       return c.json({ error: 'Only owner can bind these roles/channels' }, 403)
     }

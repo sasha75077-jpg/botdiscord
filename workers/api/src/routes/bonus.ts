@@ -445,7 +445,7 @@ bonus.put('/:guildId/bonus/:id/approve', async (c) => {
       { name: 'Расчёт', value: `контракты ${calc.contracts} • ранг +${calc.rank} • тюнинг +${calc.tuning}`, inline: false },
       { name: 'Кто принял', value: actor, inline: false },
     ],
-  })
+  }, 'bonus')
 
   return c.json({ ...updated as object, calc })
 })
@@ -495,7 +495,7 @@ bonus.put('/:guildId/bonus/:id/reject', async (c) => {
       { name: 'Кто отклонил', value: actor, inline: false },
       { name: 'Причина', value: clip(reason || '—'), inline: false },
     ],
-  })
+  }, 'bonus')
 
   return c.json(updated)
 })
@@ -533,11 +533,12 @@ bonus.get('/:guildId/bonus/export', async (c) => {
   const commentParam = c.req.query('comment') || ''
   const lines: string[] = []
   for (const r of rows.results as any[]) {
-    const comment = commentParam || `премия за неделю с ${ruDate(weekStart)} по ${ruDate(weekEnd)}`
-    lines.push(String(r.user_static || r.recipient_discord_id))
-    lines.push(String(r.amount ?? 0))
-    lines.push(comment)
-    lines.push('')
+    // Одна запись = одна строка: Статик;сумма;комментарии.
+    const comment = (commentParam || `премия за неделю с ${ruDate(weekStart)} по ${ruDate(weekEnd)}`)
+      .replace(/\s*\r?\n\s*/g, ' ')
+      .trim()
+    const clean = (value: string) => value.replace(/;/g, ',')
+    lines.push([clean(String(r.user_static || r.recipient_discord_id)), clean(String(r.amount ?? 0)), clean(comment)].join(';'))
   }
 
   return new Response('\uFEFF' + lines.join('\n'), {
