@@ -15,6 +15,20 @@ interface FileItem {
   slot: string; // delivery | loading | main
 }
 
+// Лимиты скриншотов по типам контрактов (должны совпадать с worker API).
+const SCREENSHOT_LIMITS: Record<string, number> = {
+  'активация': 1,
+  'дары-моря': 3,
+  'металлургия-сдача': 1,
+  'металлургия-добыча': 3,
+  'товары': 2, // по 1 на погрузку и доставку
+  'ателье': 5,
+  'агитации-маркетплейс': 0,
+  'агитации-wn': 10,
+  'тюнинг': 1,
+  'курьер-еды': 1,
+};
+
 const CONTRACT_TYPES = [
   { value: 'активация', label: 'Активация', recruiterOnly: false },
   { value: 'дары-моря', label: 'Дары моря', recruiterOnly: false },
@@ -91,9 +105,27 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
     }
   };
 
+  const screenshotLimit = () => SCREENSHOT_LIMITS[contractType] ?? 10;
+  const slotLimit = (slot: string) =>
+    contractType === 'товары' ? 1 : screenshotLimit();
+
+  const appendFiles = (incoming: File[], slot: string) => {
+    if (!incoming.length) return;
+    const inSlot = files.filter((f) => f.slot === slot).length;
+    const room = Math.max(0, slotLimit(slot) - inSlot);
+    const roomTotal = Math.max(0, screenshotLimit() - files.length);
+    const items: FileItem[] = incoming
+      .slice(0, Math.min(room, roomTotal))
+      .map((f) => ({ file: f, preview: URL.createObjectURL(f), slot }));
+    if (items.length < incoming.length) {
+      setError(`Максимум ${slotLimit(slot)} скриншот(ов) в этом поле`);
+    }
+    if (items.length) setFiles([...files, ...items]);
+  };
+
   const addFiles = (list: FileList | null, slot: string) => {
     if (!list) return;
-    const items: FileItem[] = [];
+    const accepted: File[] = [];
     for (const f of Array.from(list)) {
       if (!f.type.startsWith('image/')) {
         setError(`Файл ${f.name} — не картинка`);
@@ -103,9 +135,9 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
         setError(`Файл ${f.name} больше 8 МБ`);
         continue;
       }
-      items.push({ file: f, preview: URL.createObjectURL(f), slot });
+      accepted.push(f);
     }
-    setFiles((prev) => [...prev, ...items].slice(0, 10));
+    appendFiles(accepted, slot);
   };
 
   const removeFile = (index: number) => {
@@ -122,6 +154,7 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
     const fields: Record<string, any> = {};
     let priceNum: number | undefined;
     const n = files.length;
+    const limit = screenshotLimit();
 
     switch (contractType) {
       case 'активация': {
@@ -136,7 +169,7 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
         if (!fishType.trim()) return 'Укажите вид рыбы';
         const qty = Number(fishQty);
         if (!qty || qty <= 0) return 'Укажите количество (целое число > 0)';
-        if (n < 1 || n > 10) return 'Нужно 1..10 скриншотов';
+        if (n < 1 || n > limit) return `Нужно 1..${limit} скриншотов`;
         fields.fishType = fishType.trim();
         fields.fishQty = qty;
         break;
@@ -156,20 +189,24 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
         if (!Object.values(fields).some((v) => (v as number) > 0)) {
           return 'Укажите количество хотя бы для одного ресурса';
         }
-        if (n < 1 || n > 10) return 'Нужно 1..10 скриншотов';
+        if (n < 1 || n > limit) return `Нужно 1..${limit} скриншотов`;
         break;
       }
       case 'товары': {
         const hasDelivery = files.some((f) => f.slot === 'delivery');
         const hasLoading = files.some((f) => f.slot === 'loading');
         if (!hasDelivery && !hasLoading) return 'Прикрепи скрин погрузки или доставки';
-        if (n > 2) return 'Максимум 2 скриншота';
+        if (files.filter((f) => f.slot === 'loading').length > 1 ||
+            files.filter((f) => f.slot === 'delivery').length > 1) {
+          return 'Погрузка и доставка — по одному скриншоту';
+        }
+        if (n > limit) return `Максимум ${limit} скриншота`;
         break;
       }
       case 'ателье': {
         const total = Number(totalUniforms);
         if (!total || total <= 0) return 'Укажите общее количество (целое число > 0)';
-        if (n < 1 || n > 10) return 'Нужно 1..10 скриншотов';
+        if (n < 1 || n > limit) return `Нужно 1..${limit} скриншотов`;
         fields.totalUniforms = total;
         break;
       }
@@ -193,7 +230,7 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
           if (!priceNum || priceNum <= 0) return 'Укажите сумму за контракт';
           fields.price = priceNum;
         }
-        if (n < 1 || n > 10) return 'Нужно 1..10 скриншотов';
+        if (n < 1 || n > limit) return `Нужно 1..${limit} скриншотов`;
         break;
       }
       case 'тюнинг': {
@@ -201,7 +238,7 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
         break;
       }
       case 'курьер-еды': {
-        if (n < 1 || n > 10) return 'Нужно 1..10 скриншотов';
+        if (n < 1 || n > limit) return `Нужно 1..${limit} скриншотов`;
         break;
       }
       default:
@@ -228,7 +265,7 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
         price: v.price,
         details: v.fields,
       }));
-      files.forEach((f, i) => form.append(`file_${i}`, f.file, f.file.name));
+      files.forEach((f, i) => form.append(`file_${f.slot}_${i}`, f.file, f.file.name));
       await contractsApi.createMultipart(guildId, form);
       setSuccess(true);
       files.forEach((f) => URL.revokeObjectURL(f.preview));
@@ -266,15 +303,15 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
       }
       if (imgs.length === 0) return;
       e.preventDefault();
-      const mapped: FileItem[] = [];
+      const mapped: File[] = [];
       for (const f of imgs) {
         if (f.size > MAX_FILE) {
           setError(`Файл ${f.name} больше 8 МБ`);
           continue;
         }
-        mapped.push({ file: f, preview: URL.createObjectURL(f), slot });
+        mapped.push(f);
       }
-      setFiles((prev) => [...prev, ...mapped].slice(0, 10));
+      appendFiles(mapped, slot);
     };
     return (
     <div
@@ -397,7 +434,12 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
           ) : (
             fileBox('main', 'Прикрепи скриншоты')
           )}
-          <p className="text-xs text-gray-500">До 8 МБ каждый. Улетят в Discord-канал, в базе только ссылки.</p>
+          <p className="text-xs text-gray-500">
+            {contractType === 'товары'
+              ? 'По одному скриншоту на погрузку и доставку. '
+              : `До ${screenshotLimit()} скриншот(ов). `}
+            До 8 МБ каждый. Улетят в Discord-канал, в базе только ссылки.
+          </p>
         </div>
       )}
 

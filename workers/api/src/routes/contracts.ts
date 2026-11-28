@@ -20,6 +20,19 @@ async function caller(c: any, env: Env) {
 }
 
 // Типы: рекрут шлет только агитации, юзер - все кроме агитаций
+const SCREENSHOT_LIMITS: Record<string, number> = {
+  'активация': 1,
+  'дары-моря': 3,
+  'металлургия-сдача': 1,
+  'металлургия-добыча': 3,
+  'товары': 2, // по одному скриншоту на погрузку и доставку
+  'ателье': 5,
+  'агитации-маркетплейс': 0,
+  'агитации-wn': 10,
+  'тюнинг': 1,
+  'курьер-еды': 1,
+}
+
 const AGITATION_TYPES = ['агитации-маркетплейс', 'агитации-wn']
 const ALL_TYPES = ['активация', 'дары-моря', 'металлургия-сдача', 'металлургия-добыча', 'товары', 'ателье', 'тюнинг', 'курьер-еды', ...AGITATION_TYPES]
 
@@ -158,6 +171,7 @@ contracts.post('/:guildId/contracts/', async (c) => {
   let nickname: string | undefined
   let details: Record<string, any> = {}
   let files: File[] = []
+  const fileSlots: string[] = []
 
   if (contentType.includes('multipart/form-data')) {
     const form = await c.req.parseBody()
@@ -171,7 +185,11 @@ contracts.post('/:guildId/contracts/', async (c) => {
       return c.json({ error: 'Bad payload' }, 400)
     }
     for (const [k, v] of Object.entries(form)) {
-      if (k.startsWith('file_') && v instanceof File) files.push(v)
+      if (k.startsWith('file_') && v instanceof File) {
+        files.push(v)
+        const m = /^file_(loading|delivery|main)_\d+$/.exec(k)
+        fileSlots.push(m?.[1] || '')
+      }
     }
   } else {
     const body = await c.req.json<{
@@ -201,14 +219,20 @@ contracts.post('/:guildId/contracts/', async (c) => {
     if (!member) return c.json({ error: 'Отправлять могут только участники сервера' }, 403)
   }
 
-  // Сколько скринов нужно: товары - 2 окна (хватит 1), маркетплейс - 0, остальные - 1+
-  const needFiles = contractType === 'агитации-маркетплейс' ? 0 : contractType === 'товары' ? 1 : 1
-  const maxFiles = contractType === 'товары' ? 2 : 10
-  if (files.length < needFiles) {
+  // Лимиты скриншотов по типам (совпадают с формой на сайте).
+  const maxFiles = SCREENSHOT_LIMITS[contractType] ?? 10
+  if (maxFiles > 0 && files.length < 1) {
     return c.json({ error: 'Прикрепи скриншот' }, 400)
   }
   if (files.length > maxFiles) {
     return c.json({ error: `Максимум файлов: ${maxFiles}` }, 400)
+  }
+  if (contractType === 'товары') {
+    const counts: Record<string, number> = {}
+    for (const s of fileSlots) if (s) counts[s] = (counts[s] || 0) + 1
+    if ((counts.loading || 0) > 1 || (counts.delivery || 0) > 1) {
+      return c.json({ error: 'Погрузка и доставка — по одному скриншоту' }, 400)
+    }
   }
   for (const f of files) {
     if (f.size > 8 * 1024 * 1024) {
