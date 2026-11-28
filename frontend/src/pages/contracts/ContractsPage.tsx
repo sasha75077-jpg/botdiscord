@@ -24,6 +24,10 @@ export default function ContractsPage() {
     queryKey: ['contracts', guildId, tab, filterUser],
     queryFn: async () => (await contractsApi.list(guildId, { status: tab, discord_id: filterUser || undefined })).data,
     enabled: !!guildId,
+    // Решение может прийти из Discord — кэш не должен держать старый список.
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 10000,
   });
 
   const contracts: any[] = Array.isArray(data) ? data : [];

@@ -24,6 +24,9 @@ export default function ApplicationsPage() {
     queryKey: ['applications', guildId, tab],
     queryFn: async () => (await applicationsApi.list(guildId, tab)).data,
     enabled: !!guildId,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 10000,
   });
 
   const { data: settings } = useQuery({

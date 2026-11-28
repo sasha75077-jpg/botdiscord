@@ -23,12 +23,17 @@ export default function ContractDetailPage() {
     queryKey: ['contract', guildId, contractId],
     queryFn: async () => (await contractsApi.get(guildId, contractId)).data,
     enabled: !!guildId && !!contractId,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 5000,
   });
 
   const { data: claimAccess } = useQuery({
     queryKey: ['contract-claim-access', guildId],
     queryFn: async () => (await contractsApi.claimAccess(guildId)).data,
     enabled: !!guildId,
+    staleTime: 30000,
+    refetchOnWindowFocus: true,
   });
 
   const invalidate = () => {

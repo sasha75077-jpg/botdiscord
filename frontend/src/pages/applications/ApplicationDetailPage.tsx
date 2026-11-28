@@ -42,6 +42,9 @@ export default function ApplicationDetailPage() {
     queryKey: ['application', guildId, appId],
     queryFn: async () => (await applicationsApi.get(guildId, appId)).data,
     enabled: !!guildId && !!appId,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 5000,
   });
 
   const { data: settings } = useQuery({
