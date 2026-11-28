@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
 import { verifyToken } from './auth'
+import { requireAuth } from './_auth'
 
 const permissions = new Hono<{ Bindings: Env }>()
 
@@ -28,6 +29,7 @@ function canAssign(callerRole: string, targetRole: string): boolean {
 // GET /guilds/:guildId/permissions
 permissions.get('/:guildId/permissions', async (c) => {
   const guildId = c.req.param('guildId')
+  if (!(await requireAuth(c, c.env, guildId))) return c.json({ error: 'Forbidden' }, 403)
 
   const result = await c.env.DB.prepare(
     'SELECT * FROM permissions WHERE guild_id = ? ORDER BY role DESC'

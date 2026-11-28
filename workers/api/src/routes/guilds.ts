@@ -1,11 +1,13 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
 import { verifyToken } from './auth'
+import { requireAuth } from './_auth'
 
 const guilds = new Hono<{ Bindings: Env }>()
 
 // GET /guilds/
 guilds.get('/', async (c) => {
+  if (!(await requireAuth(c, c.env))) return c.json({ error: 'Forbidden' }, 403)
   const result = await c.env.DB.prepare(
     'SELECT guild_id, guild_name, is_active, joined_at FROM guilds WHERE is_active = 1'
   ).all()
@@ -16,6 +18,7 @@ guilds.get('/', async (c) => {
 // GET /guilds/:guildId
 guilds.get('/:guildId', async (c) => {
   const guildId = c.req.param('guildId')
+  if (!(await requireAuth(c, c.env, guildId))) return c.json({ error: 'Forbidden' }, 403)
 
   const guild = await c.env.DB.prepare(
     'SELECT * FROM guilds WHERE guild_id = ?'
@@ -38,6 +41,7 @@ guilds.get('/:guildId', async (c) => {
 // GET /guilds/:guildId/settings
 guilds.get('/:guildId/settings', async (c) => {
   const guildId = c.req.param('guildId')
+  if (!(await requireAuth(c, c.env, guildId))) return c.json({ error: 'Forbidden' }, 403)
 
   const settings = await c.env.DB.prepare(
     'SELECT * FROM guild_settings WHERE guild_id = ?'
@@ -105,6 +109,7 @@ guilds.put('/:guildId/settings', async (c) => {
 // GET /guilds/:guildId/modules
 guilds.get('/:guildId/modules', async (c) => {
   const guildId = c.req.param('guildId')
+  if (!(await requireAuth(c, c.env, guildId))) return c.json({ error: 'Forbidden' }, 403)
 
   const modules = await c.env.DB.prepare(
     'SELECT * FROM guild_modules WHERE guild_id = ?'
@@ -113,9 +118,17 @@ guilds.get('/:guildId/modules', async (c) => {
   return c.json({ modules: modules.results })
 })
 
-// PUT /guilds/:guildId/modules/:moduleName
+// PUT /guilds/:guildId/modules/:moduleName (admin своего сервера / owner / бот)
 guilds.put('/:guildId/modules/:moduleName', async (c) => {
+  const caller = await requireAuth(c, c.env)
+  if (!caller) return c.json({ error: 'Forbidden' }, 403)
   const guildId = c.req.param('guildId')
+  if (!caller.isBot && caller.role !== 'owner' && caller.guild_id !== guildId) {
+    return c.json({ error: 'Not an admin of this guild' }, 403)
+  }
+  if (!caller.isBot && caller.role !== 'owner' && caller.role !== 'admin') {
+    return c.json({ error: 'Admin access required' }, 403)
+  }
   const moduleName = c.req.param('moduleName')
   const isEnabled = c.req.query('is_enabled') === 'true'
 

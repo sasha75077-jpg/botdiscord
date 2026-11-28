@@ -13,7 +13,6 @@ import RolesPage from '@/pages/RolesPage';
 import ShowcasePage from '@/pages/ShowcasePage';
 import ShowcaseManagePage from '@/pages/owner/ShowcaseManagePage';
 import AdminDashboard from '@/pages/admin/Dashboard';
-import GoogleSheetsSettingsPage from '@/pages/admin/GoogleSheetsSettingsPage';
 import UserDashboard from '@/pages/user/Dashboard';
 import NewContractPage from '@/pages/contracts/NewContractPage';
 import NewApplicationPage from '@/pages/applications/NewApplicationPage';
@@ -106,7 +105,6 @@ function App() {
         <Routes>
           <Route path="/" element={<AdminDashboard />} />
           <Route path="/guilds/:guildId" element={<AdminDashboard />} />
-          <Route path="/guilds/:guildId/sheets" element={<GoogleSheetsSettingsPage />} />
           <Route path="/guilds/:guildId/roles" element={<RolesPage />} />
           <Route path="/roles" element={<RolesPage />} />
           <Route path="/contracts" element={<ContractsPage />} />

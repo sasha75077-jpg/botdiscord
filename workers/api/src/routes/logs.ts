@@ -1,11 +1,13 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
+import { requireAuth } from './_auth'
 
 const logs = new Hono<{ Bindings: Env }>()
 
-// GET /guilds/:guildId/bot-logs - журнал ошибок бота для овнера
+// GET /guilds/:guildId/bot-logs - журнал ошибок бота для админа/овнера
 logs.get('/:guildId/bot-logs', async (c) => {
   const guildId = c.req.param('guildId')
+  if (!(await requireAuth(c, c.env, guildId))) return c.json({ error: 'Forbidden' }, 403)
   const limit = Math.min(parseInt(c.req.query('limit') || '100', 10) || 100, 500)
 
   const result = await c.env.DB.prepare(

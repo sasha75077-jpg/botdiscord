@@ -277,6 +277,11 @@ contracts.post('/:guildId/contracts/sync', async (c) => {
 // GET /guilds/:guildId/contracts/stats (must be before :contractId route)
 contracts.get('/:guildId/contracts/stats', async (c) => {
   const guildId = c.req.param('guildId')
+  const who = await caller(c, c.env)
+  if (!who) return c.json({ error: 'Forbidden' }, 403)
+  if (who.role !== 'owner' && who.role !== 'bot' && who.guild_id !== guildId) {
+    return c.json({ error: 'Forbidden' }, 403)
+  }
 
   const stats = await c.env.DB.prepare(`
     SELECT

@@ -3,11 +3,14 @@ import { useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ranksApi, guildsApi, asArray } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
+import { useGuildParamSync } from '@/hooks/useGuildParamSync';
 import { TrendingUp, Plus, Trash2, Save, CheckCircle, AlertTriangle } from 'lucide-react';
 
 export default function RanksPage() {
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
+  // Глубокая ссылка на чужой сервер → переключение сессии (см. хук).
+  useGuildParamSync();
   const { guildId: paramGuildId } = useParams<{ guildId: string }>();
   const guildId = paramGuildId ?? user?.guild_id ?? '';
   const isOwner = user?.role === 'owner';

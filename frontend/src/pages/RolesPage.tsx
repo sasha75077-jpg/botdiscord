@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { guildsApi, permissionsApi, asArray } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
+import { useGuildParamSync } from '@/hooks/useGuildParamSync';
 import { Shield, Users, AlertTriangle, CheckCircle } from 'lucide-react';
 
 interface DiscordRole {
@@ -59,6 +60,8 @@ export default function RolesPage() {
   const { guildId: paramGuildId } = useParams<{ guildId: string }>();
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
+  // Глубокая ссылка на чужой сервер → переключение сессии (см. хук).
+  useGuildParamSync();
   const guildId = paramGuildId ?? user?.guild_id;
   const isOwner = user?.role === 'owner';
 

@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
 import { verifyToken } from './auth'
+import { requireAuth } from './_auth'
 
 const ranks = new Hono<{ Bindings: Env }>()
 
@@ -17,9 +18,10 @@ async function isStaff(c: any, env: Env, guildId?: string): Promise<boolean> {
   return false
 }
 
-// GET /guilds/:guildId/ranks - лестница рангов (открыто)
+// GET /guilds/:guildId/ranks - лестница рангов
 ranks.get('/:guildId/ranks', async (c) => {
   const guildId = c.req.param('guildId')
+  if (!(await requireAuth(c, c.env, guildId))) return c.json({ error: 'Forbidden' }, 403)
   const rows = await c.env.DB.prepare(
     'SELECT * FROM ranks WHERE guild_id = ? ORDER BY sort_order ASC'
   ).bind(guildId).all()
@@ -64,6 +66,8 @@ ranks.delete('/:guildId/ranks/:id', async (c) => {
 
 // GET /guilds/:guildId/requirements - требования main+alt
 ranks.get('/:guildId/requirements', async (c) => {
+  const guildId = c.req.param('guildId')
+  if (!(await requireAuth(c, c.env, guildId))) return c.json({ error: 'Forbidden' }, 403)
   const main = await c.env.DB.prepare('SELECT * FROM rank_requirements_main').all()
   const alt = await c.env.DB.prepare('SELECT * FROM rank_requirements_alt').all()
   return c.json({ main: main.results, alt: alt.results })
