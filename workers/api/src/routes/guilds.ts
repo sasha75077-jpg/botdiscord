@@ -90,8 +90,11 @@ guilds.put('/:guildId/settings', async (c) => {
   if (!isBot && role !== 'owner' && role !== 'admin') {
     return c.json({ error: 'Admin access required' }, 403)
   }
-  if (!isBot && role !== 'owner' && 'panel_admin_role_ids' in settings) {
-    return c.json({ error: 'Only owner can bind admin role' }, 403)
+  if (!isBot && role !== 'owner') {
+    const ownerOnly = ['panel_admin_role_ids', 'bonus_manage_role_ids', 'action_log_channel_id']
+    if (ownerOnly.some((key) => key in settings)) {
+      return c.json({ error: 'Only owner can bind these roles/channels' }, 403)
+    }
   }
 
   // Update each setting

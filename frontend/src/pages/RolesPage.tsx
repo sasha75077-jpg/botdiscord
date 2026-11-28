@@ -133,14 +133,14 @@ export default function RolesPage() {
       const payload: Record<string, string> = {};
       if (isOwner) {
         payload.panel_admin_role_ids = adminIds.join(',');
+        payload.bonus_manage_role_ids = manageIds.join(',');
+        payload.action_log_channel_id = logChannelId;
       }
       payload.family_member_role_ids = familyIds.join(',');
       payload.first_rank_role_ids = firstRankIds.join(',');
       payload.applications_temp_role_id = callRole;
       payload.panel_recruiter_role_ids = recruitIds.join(',');
       payload.contracts_claim_role_ids = contractClaimIds.join(',');
-      payload.bonus_manage_role_ids = manageIds.join(',');
-      payload.action_log_channel_id = logChannelId;
       await guildsApi.updateSettings(guildId!, payload);
     },
     onSuccess: () => {
@@ -237,7 +237,7 @@ export default function RolesPage() {
           />
         </div>
         <div className="card">
-          <h2 className="text-xl font-bold mb-1">Управление премиями и контрактами</h2>
+          <h2 className="text-xl font-bold mb-1">Управление премиями и контрактами {isOwner ? '' : '(только овнер)'}</h2>
           <p className="text-sm text-gray-500 mb-3">
             Только эти роли смогут просматривать и принимать премии, а также удалять контракты с указанием причины.
             Принять/отклонить контракт по-прежнему может только тот, кто его взял (или владелец).
@@ -246,11 +246,13 @@ export default function RolesPage() {
             roles={asArray(discordRoles)}
             selected={manageIds}
             onToggle={(id) => toggle(manageIds, setManageIds, id)}
+            disabled={!isOwner}
           />
           <label className="block text-sm font-medium mt-4 mb-1">Канал логов премий/удалений</label>
           <select
             value={logChannelId}
             onChange={(e) => setLogChannelId(e.target.value)}
+            disabled={!isOwner}
             className="input w-full max-w-md"
           >
             <option value="">— не выбран —</option>
