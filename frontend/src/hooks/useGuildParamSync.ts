@@ -37,8 +37,16 @@ export function useGuildParamSync() {
         const me = await authApi.getCurrentUser();
         if (cancelled) return;
         login(data.access_token, data.refresh_token, me.data);
-        // Старый кэш — под прошлый токен/гильдию: перезапрашиваем всё.
-        await queryClient.invalidateQueries();
+        // Дать React перерендериться с новым store ДО refetch — иначе
+        // инвалидация дёргает активные запросы со старым guild_id → 403.
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        if (cancelled) return;
+        // Инвалидируем ТОЛЬКО кэш новой гильдии. Общий invalidateQueries()
+        // перезапрашивал и ключи старой гильдии (уже не активные, но с
+        //razil-tonenым Authorization) и давал пачку 403 в консоли.
+        await queryClient.invalidateQueries({
+          predicate: (query) => JSON.stringify(query.queryKey).includes(paramGuildId),
+        });
       } catch {
         // Нет доступа к серверу из ссылки — уходим на свою главную.
         if (!cancelled) navigate('/', { replace: true });
