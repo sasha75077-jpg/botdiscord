@@ -7,11 +7,9 @@ import { Link } from 'react-router-dom';
 
 function weekLocked(weekEnd: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekEnd || '')) return false;
-  const end = Date.parse(weekEnd + 'T00:00:00Z');
-  const nowMsk = Date.now() + 3 * 3600000;
-  const today = new Date(nowMsk);
-  today.setUTCHours(0, 0, 0, 0);
-  return today.getTime() > end;
+  // Воскресенье 00:00 UTC + 28 ч = понедельник 07:00 МСК.
+  const deadline = Date.parse(`${weekEnd}T00:00:00Z`) + 28 * 3600000;
+  return Date.now() > deadline;
 }
 
 function mskWeek(offset = 0): { start: string; end: string } {
@@ -29,10 +27,32 @@ function ruDate(iso: string): string {
   return m ? `${m[3]}.${m[2]}.${m[1]}` : iso || '';
 }
 
+function isoDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+function mondayOf(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  const day = (d.getUTCDay() + 6) % 7;
+  return isoDay(new Date(d.getTime() - day * 86400000));
+}
+
+function sundayOf(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  const day = (d.getUTCDay() + 6) % 7;
+  return isoDay(new Date(d.getTime() + (6 - day) * 86400000));
+}
+
+// Недели считаем по МСК: любой выбранный диапазон расширяется до понедельника..воскресенья.
+function normalizeRange(start: string, end: string): { start: string; end: string } {
+  const from = start <= end ? start : end;
+  const to = start <= end ? end : start;
+  return { start: mondayOf(from), end: sundayOf(to) };
+}
+
 const WEEKS = [
   { offset: -1, label: 'Прошлая' },
   { offset: 0, label: 'Текущая' },
-  { offset: 1, label: 'Следующая' },
 ];
 
 export default function BonusPage() {
@@ -42,15 +62,60 @@ export default function BonusPage() {
   const isOwner = user?.role === 'owner';
   const isAdmin = isOwner || user?.role === 'admin';
   const isStaff = isAdmin || user?.role === 'recruiter';
+  const { data: access } = useQuery({
+    queryKey: ['bonus-access', guildId],
+    queryFn: async () => (await bonusApi.access(guildId)).data,
+    enabled: !!guildId,
+    staleTime: 60000,
+  });
+  // Роль «Управление премиями и контрактами» приравнивается к админской здесь.
+  const canManage = isAdmin || !!access?.allowed;
+  const canViewAll = isStaff || canManage;
   const [filterUser, setFilterUser] = useState('');
   const [msg, setMsg] = useState('');
   const [weekOffset, setWeekOffset] = useState(0);
   const [scope, setScope] = useState<'all' | 'week'>('all');
+  const [customWeek, setCustomWeek] = useState<{ start: string; end: string } | null>(null);
+  const [showDates, setShowDates] = useState(false);
+  const [dateStart, setDateStart] = useState('');
+  const [dateEnd, setDateEnd] = useState('');
+  const [dateError, setDateError] = useState('');
   const [exportComment, setExportComment] = useState('');
+  const [rejectReason, setRejectReason] = useState('');
 
-  const week = mskWeek(weekOffset);
+  const usingCustom = !!customWeek;
+  const week = customWeek || mskWeek(weekOffset);
+  const currentMonday = mskWeek(0).start;
+  const maxPastDate = isoDay(new Date(Date.parse(`${currentMonday}T00:00:00Z`) - 86400000));
   const defaultComment = `премия за неделю с ${ruDate(week.start)} по ${ruDate(week.end)}`;
   const locked = weekLocked(week.end);
+
+  const applyCustomWeek = () => {
+    if (!dateStart || !dateEnd) {
+      setDateError('Укажи обе даты');
+      return;
+    }
+    const range = normalizeRange(dateStart, dateEnd);
+    if (range.start > maxPastDate) {
+      setDateError('Можно выбрать только прошедшие недели');
+      return;
+    }
+    setDateError('');
+    setCustomWeek(range);
+    setScope('week');
+    setExportComment('');
+    setShowDates(false);
+  };
+
+  const resetWeek = () => {
+    setCustomWeek(null);
+    setDateStart('');
+    setDateEnd('');
+    setDateError('');
+    setWeekOffset(0);
+    setShowDates(false);
+    setExportComment('');
+  };
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['bonus', guildId] });
@@ -59,9 +124,9 @@ export default function BonusPage() {
   };
 
   const { data, isLoading } = useQuery({
-    queryKey: ['bonus', guildId, isStaff ? filterUser : 'mine'],
+    queryKey: ['bonus', guildId, canViewAll ? filterUser : 'mine'],
     queryFn: async () =>
-      (await bonusApi.list(guildId, isStaff && filterUser ? { discord_id: filterUser } : {})).data,
+      (await bonusApi.list(guildId, canViewAll && filterUser ? { discord_id: filterUser } : {})).data,
     enabled: !!guildId,
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -76,7 +141,7 @@ export default function BonusPage() {
         week_end: week.end,
         all: scope === 'all' ? 1 : 0,
       })).data,
-    enabled: !!guildId && isAdmin,
+    enabled: !!guildId && canManage,
     staleTime: 0,
     refetchOnWindowFocus: true,
     refetchInterval: 10000,
@@ -96,8 +161,8 @@ export default function BonusPage() {
     onError: (e: any) => setMsg(e.response?.data?.error || 'Ошибка подачи'),
   });
   const decide = useMutation({
-    mutationFn: ({ id, accepted }: { id: number; accepted: boolean }) =>
-      accepted ? bonusApi.approve(guildId, id) : bonusApi.reject(guildId, id),
+    mutationFn: ({ id, accepted, reason }: { id: number; accepted: boolean; reason?: string }) =>
+      accepted ? bonusApi.approve(guildId, id) : bonusApi.reject(guildId, id, reason),
     onSuccess: (res: any) => {
       const calc = res?.data?.calc;
       setMsg(calc
@@ -110,7 +175,7 @@ export default function BonusPage() {
   const { data: myContracts } = useQuery({
     queryKey: ['my-approved', guildId],
     queryFn: async () => (await contractsApi.list(guildId, { status: 'approved', limit: 200 })).data,
-    enabled: !!guildId && !isStaff,
+    enabled: !!guildId && !canViewAll,
     staleTime: 0,
     refetchInterval: 10000,
   });
@@ -143,14 +208,14 @@ export default function BonusPage() {
     .reduce((s: number, r: any) => s + Number(r.amount || 0), 0);
   const weekCountReports = reports.filter((r: any) => r.status === 'approved').length;
 
-  const totalContracts = isAdmin && overview ? Number(overview.total_contracts || 0) : weekCountReports;
-  const totalContractsSum = isAdmin && overview
+  const totalContracts = canManage && overview ? Number(overview.total_contracts || 0) : weekCountReports;
+  const totalContractsSum = canManage && overview
     ? Number(overview.total_contracts_sum || 0)
     : myWeekSum;
-  const totalBonus = isAdmin && overview
+  const totalBonus = canManage && overview
     ? Number(overview.total_bonus || 0)
     : weekSumReports;
-  const approvedCount = isAdmin && overview
+  const approvedCount = canManage && overview
     ? Number(overview.approved_count || 0)
     : weekCountReports;
   const overviewUsers: any[] = asArray(overview?.users);
@@ -185,20 +250,22 @@ export default function BonusPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="text-3xl font-bold flex items-center gap-2">
-          <Award size={28} /> {isStaff ? 'Премии' : 'Мои премии'}
+          <Award size={28} /> {canViewAll ? 'Премии' : 'Мои премии'}
         </h1>
         <button
           onClick={() => submit.mutate()}
-          disabled={submit.isPending || locked || weekOffset !== 0}
+          disabled={submit.isPending || locked || weekOffset !== 0 || usingCustom}
           className="btn btn-primary flex items-center gap-2 disabled:opacity-40"
-          title={weekOffset !== 0 ? 'Подача только за текущую неделю' : locked ? 'Неделя закрыта' : ''}
+          title={usingCustom || weekOffset !== 0
+            ? 'Подача только за текущую неделю'
+            : locked ? 'Неделя закрыта' : ''}
         >
           <Send size={18} /> Подать за неделю
         </button>
       </div>
 
       {msg && <div className="p-3 bg-red-50 border border-red-300 text-red-800 rounded-lg">{msg}</div>}
-      {isAdmin && overviewError && (
+      {canManage && overviewError && (
         <div className="p-3 bg-red-50 border border-red-300 text-red-800 rounded-lg">
           Не удалось загрузить сводку: {(overviewError as any)?.response?.data?.error || 'попробуй обновить'}
         </div>
@@ -212,9 +279,14 @@ export default function BonusPage() {
             {WEEKS.map((w) => (
               <button
                 key={w.offset}
-                onClick={() => { setWeekOffset(w.offset); setExportComment(''); }}
+                onClick={() => {
+                  setWeekOffset(w.offset);
+                  setCustomWeek(null);
+                  setShowDates(false);
+                  setExportComment('');
+                }}
                 className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
-                  weekOffset === w.offset
+                  !usingCustom && weekOffset === w.offset
                     ? 'bg-primary-600 text-white'
                     : 'bg-gray-100 dark:bg-dark-700 text-gray-700 dark:text-gray-300'
                 }`}
@@ -222,8 +294,18 @@ export default function BonusPage() {
                 {w.label}
               </button>
             ))}
+            <button
+              onClick={() => setShowDates((v) => !v)}
+              className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
+                usingCustom
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-gray-100 dark:bg-dark-700 text-gray-700 dark:text-gray-300'
+              }`}
+            >
+              Выбрать недели
+            </button>
           </div>
-          {isAdmin && (
+          {canManage && (
             <div className="flex gap-1">
               <button
                 onClick={() => setScope('all')}
@@ -255,11 +337,55 @@ export default function BonusPage() {
             <RefreshCw size={15} /> Обновить
           </button>
         </div>
+        {showDates && (
+          <div className="mb-3 p-3 rounded-lg bg-gray-50 dark:bg-dark-700/40 border border-gray-200 dark:border-dark-600">
+            <p className="text-xs text-gray-500 mb-2">
+              Выбери диапазон прошедших дат — неделя будет расширена до понедельника..воскресенья.
+            </p>
+            <div className="flex items-end gap-2 flex-wrap">
+              <label className="text-sm">
+                <span className="block text-xs text-gray-500 mb-1">С</span>
+                <input
+                  type="date"
+                  value={dateStart}
+                  max={maxPastDate}
+                  onChange={(e) => { setDateStart(e.target.value); setDateError(''); }}
+                  className="input"
+                />
+              </label>
+              <label className="text-sm">
+                <span className="block text-xs text-gray-500 mb-1">По</span>
+                <input
+                  type="date"
+                  value={dateEnd}
+                  max={maxPastDate}
+                  onChange={(e) => { setDateEnd(e.target.value); setDateError(''); }}
+                  className="input"
+                />
+              </label>
+              <button onClick={applyCustomWeek} className="btn btn-primary text-sm h-[38px]">
+                Применить
+              </button>
+              <button onClick={resetWeek} className="btn btn-secondary text-sm h-[38px]">
+                Сбросить
+              </button>
+            </div>
+            {dateError && <p className="text-xs text-red-600 mt-2">{dateError}</p>}
+          </div>
+        )}
         <p className="text-sm text-gray-500">
-          Премия собирается только за текущую неделю. После понедельника 00:00 МСК неделя закрыта:
-          принимать/отклонять нельзя, контракты в выплату не идут. Сумма считается как в боте:
+          Премия собирается только за текущую неделю. Подать и принять можно до понедельника 07:00 МСК:
+          после этого неделя закрыта, контракты в выплату не идут. Сумма считается как в боте:
           база контрактов + надбавка за ранг + надбавка за тюнинг.
         </p>
+        {canManage && (
+          <input
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            placeholder="Причина отклонения премии (необязательно)"
+            className="input w-full max-w-md mt-3"
+          />
+        )}
       </div>
 
       <div className="card bg-gradient-to-br from-green-50 to-green-100 dark:from-green-900/20 dark:to-green-800/20 border-green-200 dark:border-green-800">
@@ -269,7 +395,7 @@ export default function BonusPage() {
             <p className="text-2xl font-bold text-green-900 dark:text-green-100">{totalContracts}</p>
           </div>
           <div>
-            <p className="text-xs text-green-700 dark:text-green-300">Сумма контрактов</p>
+            <p className="text-xs text-green-700 dark:text-green-300">Общая сумма премии</p>
             <p className="text-2xl font-bold text-green-900 dark:text-green-100">{totalContractsSum.toLocaleString('ru-RU')}</p>
           </div>
           <div>
@@ -277,13 +403,13 @@ export default function BonusPage() {
             <p className="text-2xl font-bold text-green-900 dark:text-green-100">{approvedCount}</p>
           </div>
           <div>
-            <p className="text-xs text-green-700 dark:text-green-300">Общая сумма премий</p>
+            <p className="text-xs text-green-700 dark:text-green-300">Выплачено по премиям</p>
             <p className="text-2xl font-bold text-green-900 dark:text-green-100">{totalBonus.toLocaleString('ru-RU')}</p>
           </div>
         </div>
       </div>
 
-      {preview && weekOffset === 0 && (
+      {preview && !usingCustom && weekOffset === 0 && (
         <div className="card bg-gradient-to-br from-purple-50 to-purple-100 dark:from-purple-900/20 dark:to-purple-800/20 border-purple-200 dark:border-purple-800">
           <p className="text-sm font-medium">
             Предпросмотр недели {preview.week_start}..{preview.week_end}: контрактов {preview.count ?? 0}
@@ -295,7 +421,7 @@ export default function BonusPage() {
         </div>
       )}
 
-      {!isStaff && (
+      {!canViewAll && (
         <div className="card bg-gradient-to-br from-blue-50 to-blue-100 dark:from-blue-900/20 dark:to-blue-800/20 border-blue-200 dark:border-blue-800">
           <p className="text-sm text-blue-700 dark:text-blue-300 font-medium">
             Принято за неделю: {myWeek.length} • на сумму {myWeekSum.toLocaleString('ru-RU')}
@@ -315,7 +441,7 @@ export default function BonusPage() {
         </div>
       )}
 
-      {isAdmin && (
+      {canManage && (
         <>
           <div className="card">
             <h2 className="text-xl font-bold mb-3">Выгрузка txt (только принятые)</h2>
@@ -360,7 +486,8 @@ export default function BonusPage() {
                       <th className="py-2 pr-3">Пользователь</th>
                       <th className="py-2 pr-3">Статик</th>
                       <th className="py-2 pr-3">Контрактов</th>
-                      <th className="py-2 pr-3">Сумма контрактов</th>
+                      <th className="py-2 pr-3">Список контрактов</th>
+                      <th className="py-2 pr-3">Общая сумма премии</th>
                       <th className="py-2 pr-3">Премия</th>
                       <th className="py-2 pr-3">Неделя</th>
                       <th className="py-2 pr-3">История</th>
@@ -381,6 +508,26 @@ export default function BonusPage() {
                           </td>
                           <td className="py-2 pr-3 font-mono">{u.static || '—'}</td>
                           <td className="py-2 pr-3">{u.contracts_count}</td>
+                          <td className="py-2 pr-3">
+                            {(u.contracts || []).length ? (
+                              <details className="text-xs">
+                                <summary className="cursor-pointer text-primary-600 dark:text-primary-400">
+                                  Открыть ({(u.contracts || []).length})
+                                </summary>
+                                <ul className="mt-1 space-y-1">
+                                  {(u.contracts || []).map((c: any) => (
+                                    <li key={c.id}>
+                                      <Link to={`/contracts/${c.id}`} className="hover:underline">
+                                        #{c.id} • {c.contract_type} • {c.price}
+                                      </Link>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </details>
+                            ) : (
+                              <span className="text-gray-500">—</span>
+                            )}
+                          </td>
                           <td className="py-2 pr-3">{Number(u.contracts_sum || 0).toLocaleString('ru-RU')}</td>
                           <td className="py-2 pr-3">
                             <span className={`px-2 py-1 rounded-full text-xs ${
@@ -452,7 +599,7 @@ export default function BonusPage() {
                                       <CheckCircle size={13} /> Принять
                                     </button>
                                     <button
-                                      onClick={() => decide.mutate({ id: r.id, accepted: false })}
+                                      onClick={() => decide.mutate({ id: r.id, accepted: false, reason: rejectReason.trim() || undefined })}
                                       disabled={decide.isPending}
                                       className="btn btn-secondary text-xs flex items-center gap-1"
                                     >
@@ -477,7 +624,7 @@ export default function BonusPage() {
         </>
       )}
 
-      {isStaff && (
+      {canViewAll && (
         <div className="card">
           <label className="block text-sm font-medium mb-2">Фильтр по пользователю (Discord ID)</label>
           <input
@@ -535,7 +682,7 @@ export default function BonusPage() {
                 ) : (
                   <p className="text-sm text-gray-500">Без контрактов.</p>
                 )}
-                {isAdmin && r.status === 'pending' && (
+                {canManage && r.status === 'pending' && (
                   <div className="flex gap-2 mt-3">
                     {reportLocked ? (
                       <p className="text-sm text-gray-500">Неделя закрыта — решать нельзя.</p>
@@ -544,7 +691,7 @@ export default function BonusPage() {
                         <button onClick={() => decide.mutate({ id: r.id, accepted: true })} className="btn btn-primary text-sm flex items-center gap-2">
                           <CheckCircle size={16} /> Принять
                         </button>
-                        <button onClick={() => decide.mutate({ id: r.id, accepted: false })} className="btn btn-secondary text-sm flex items-center gap-2">
+                        <button onClick={() => decide.mutate({ id: r.id, accepted: false, reason: rejectReason.trim() || undefined })} className="btn btn-secondary text-sm flex items-center gap-2">
                           <XCircle size={16} /> Отклонить
                         </button>
                       </>

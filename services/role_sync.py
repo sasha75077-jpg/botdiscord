@@ -733,7 +733,8 @@ async def _poll_guild_contracts(bot, guild_id: str):
     cursor = await get_setting("contracts_poll_cursor", guild_id) or "1970-01-01 00:00:00"
     try:
         data = await asyncio.to_thread(
-            _api_get, f"/guilds/{guild_id}/contracts/?limit=500&since={urllib.parse.quote(cursor)}")
+            _api_get,
+            f"/guilds/{guild_id}/contracts/?limit=500&since={urllib.parse.quote(cursor)}&include_deleted=1")
     except Exception as e:
         print(f"[contracts-poll] warn api: {e}")
         return
@@ -770,6 +771,23 @@ async def _mirror_site_contract(bot, guild_id: str, r: dict):
     if not site_id:
         return
     local = await fetch_one("SELECT * FROM contracts WHERE site_id = ?", (site_id,))
+
+    # Удаление с сайта: убираем зеркало и кнопки в Discord, чтобы контракт
+    # больше не участвовал в расчётах и не висел в ревью-канале.
+    if r.get("deleted_at"):
+        if local:
+            try:
+                if bot is not None and local.get("discord_message_id"):
+                    ch = bot.get_channel(int(local.get("channel_id") or 0))
+                    if ch is not None:
+                        msg = await ch.fetch_message(int(local["discord_message_id"]))
+                        await msg.delete()
+            except Exception as e:
+                print(f"[contracts-log] delete discord msg warn: {e}")
+            await execute("DELETE FROM contracts WHERE id = ?", (local["id"],))
+            print(f"[contracts-poll] deleted site contract {site_id}: {r.get('delete_reason')}")
+        return
+
     want = SITE_TO_LOCAL_STATUS.get(str(r.get("status") or "pending"), "PENDING")
     if not local:
         if str(r.get("status") or "pending") != "pending":

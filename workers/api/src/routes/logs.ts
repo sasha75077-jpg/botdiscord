@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
-import { requireAuth } from './_auth'
+import { getAuth, requireAuth } from './_auth'
+import { canManageBonuses } from './_log'
 
 const logs = new Hono<{ Bindings: Env }>()
 
@@ -14,6 +15,20 @@ logs.get('/:guildId/bot-logs', async (c) => {
     'SELECT * FROM bot_logs WHERE guild_id = ? ORDER BY created_at DESC LIMIT ?'
   ).bind(guildId, limit).all()
 
+  return c.json({ logs: result.results })
+})
+
+// GET /guilds/:guildId/action-logs - журнал решений премий и удалений контрактов
+logs.get('/:guildId/action-logs', async (c) => {
+  const guildId = c.req.param('guildId')
+  const who = await getAuth(c, c.env)
+  if (!who || !(await canManageBonuses(c.env, who, guildId))) {
+    return c.json({ error: 'Forbidden' }, 403)
+  }
+  const limit = Math.min(parseInt(c.req.query('limit') || '100', 10) || 100, 500)
+  const result = await c.env.DB.prepare(
+    'SELECT * FROM action_logs WHERE guild_id = ? ORDER BY created_at DESC LIMIT ?'
+  ).bind(guildId, limit).all()
   return c.json({ logs: result.results })
 })
 

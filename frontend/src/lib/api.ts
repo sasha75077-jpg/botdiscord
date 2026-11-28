@@ -164,6 +164,8 @@ export const guildsApi = {
   discordChannels: (guildId: string) => api.get(`/guilds/${guildId}/discord-channels`),
   botLogs: (guildId: string, limit = 100) =>
     api.get(`/guilds/${guildId}/bot-logs`, { params: { limit } }),
+  actionLogs: (guildId: string, limit = 100) =>
+    api.get(`/guilds/${guildId}/action-logs`, { params: { limit } }),
 };
 
 // Contracts API
@@ -196,8 +198,10 @@ export const contractsApi = {
     api.get(`/guilds/${guildId}/contracts/claim-access`),
   update: (guildId: string, contractId: number, data: any) =>
     api.put(`/guilds/${guildId}/contracts/${contractId}`, data),
-  delete: (guildId: string, contractId: number) =>
-    api.delete(`/guilds/${guildId}/contracts/${contractId}`),
+  delete: (guildId: string, contractId: number, reason: string) =>
+    api.delete(`/guilds/${guildId}/contracts/${contractId}`, { data: { reason } }),
+  manageAccess: (guildId: string) =>
+    api.get(`/guilds/${guildId}/contracts/manage-access`),
   stats: (guildId: string) => api.get(`/guilds/${guildId}/contracts/stats`),
 };
 
@@ -277,6 +281,8 @@ export const bonusApi = {
     api.put(`/guilds/${guildId}/bonus/${id}/approve`),
   reject: (guildId: string, id: number, reason?: string) =>
     api.put(`/guilds/${guildId}/bonus/${id}/reject`, { reason }),
+  access: (guildId: string) =>
+    api.get(`/guilds/${guildId}/bonus/access`),
 };
 
 // Panels API (постинг панелей в Discord с сайта)

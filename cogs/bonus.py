@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, time
 from database import fetch_one, fetch_all, execute, UniqueViolation
 from utils.week import week_range_msk
 import os
@@ -11,10 +11,11 @@ MSK = timezone(timedelta(hours=3))
 
 
 def week_locked(week_end: str) -> bool:
-    """Неделя закрыта после понедельника 00:00 МСК."""
+    """Неделя закрыта в понедельник 07:00 МСК (подача/решение до этого времени)."""
     try:
         we = datetime.strptime(str(week_end)[:10], "%Y-%m-%d").date()
-        return datetime.now(MSK).date() > we
+        deadline = datetime.combine(we + timedelta(days=1), time(hour=7), tzinfo=MSK)
+        return datetime.now(MSK) > deadline
     except Exception:
         return False
 

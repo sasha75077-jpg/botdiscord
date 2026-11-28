@@ -2,6 +2,9 @@ import { Hono } from 'hono'
 import type { Env } from '../index'
 import { verifyToken } from './auth'
 import { enrichMany } from './_discord'
+import {
+  canManageBonuses, writeActionLog, postLogEmbed, actorLabel, clip,
+} from './_log'
 
 const bonus = new Hono<{ Bindings: Env }>()
 
@@ -34,15 +37,11 @@ function isAdmin(role: string): boolean {
   return role === 'owner' || role === 'bot' || role === 'admin'
 }
 
-// Неделя закрыта после понедельника 00:00 МСК (today > week_end)
+// Неделя закрывается в понедельник 07:00 МСК (воскресенье 00:00 UTC + 28 ч)
 function weekLocked(weekEnd: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(weekEnd || '')
-  if (!m) return false
-  const end = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-  const nowMsk = Date.now() + 3 * 3600000
-  const todayStart = new Date(nowMsk)
-  todayStart.setUTCHours(0, 0, 0, 0)
-  return todayStart.getTime() > end
+  if (!/^\d{4}-\d{2}-\d{2}$/.exec(weekEnd || '')) return false
+  const deadline = Date.parse(`${weekEnd}T00:00:00Z`) + 28 * 3600000
+  return Date.now() > deadline
 }
 
 function ruDate(iso: string): string {
@@ -115,7 +114,7 @@ async function calcBonus(
 
   const rows = await env.DB.prepare(
     `SELECT contract_type, price, details, created_at FROM contracts
-     WHERE guild_id = ? AND discord_id = ? AND status = 'approved'`
+     WHERE guild_id = ? AND discord_id = ? AND status = 'approved' AND deleted_at IS NULL`
   ).bind(guildId, discordId).all()
 
   let contracts = 0
@@ -175,7 +174,8 @@ bonus.get('/:guildId/bonus', async (c) => {
   let query = 'SELECT * FROM bonus_reports WHERE guild_id = ?'
   const params: any[] = [guildId]
 
-  if (!isStaff(who.role)) {
+  const mayManage = await canManageBonuses(c.env, who, guildId)
+  if (!isStaff(who.role) && !mayManage) {
     if (!who.discord_id) return c.json({ error: 'Forbidden' }, 403)
     query += ' AND recipient_discord_id = ?'
     params.push(who.discord_id)
@@ -236,7 +236,7 @@ bonus.post('/:guildId/bonus', async (c) => {
   // Какие контракты войдут: approved за неделю (даты: ISO и DD.MM.YYYY)
   const allApproved = await c.env.DB.prepare(
     `SELECT id, contract_type, price, created_at FROM contracts
-     WHERE guild_id = ? AND discord_id = ? AND status = 'approved'`
+     WHERE guild_id = ? AND discord_id = ? AND status = 'approved' AND deleted_at IS NULL`
   ).bind(guildId, recipient).all()
   const inWeek = (allApproved.results as any[]).filter((r) => {
     const day = contractDay(String(r.created_at || ''))
@@ -275,7 +275,7 @@ bonus.get('/:guildId/bonus/overview', async (c) => {
   const guildId = c.req.param('guildId')
   const who = await caller(c, c.env)
   if (!who || !sameGuild(who, guildId)) return c.json({ error: 'Forbidden' }, 403)
-  if (!isAdmin(who.role)) return c.json({ error: 'Forbidden' }, 403)
+  if (!(await canManageBonuses(c.env, who, guildId))) return c.json({ error: 'Forbidden' }, 403)
 
   const cur = currentWeek()
   const weekStart = c.req.query('week_start') || cur.week_start
@@ -283,10 +283,11 @@ bonus.get('/:guildId/bonus/overview', async (c) => {
   const all = c.req.query('all') === '1' || c.req.query('all') === 'true'
 
   const approved = await c.env.DB.prepare(
-    `SELECT discord_id, contract_type, price, created_at FROM contracts
-     WHERE guild_id = ? AND status = 'approved'`
+    `SELECT id, discord_id, contract_type, price, created_at, status FROM contracts
+     WHERE guild_id = ? AND status = 'approved' AND deleted_at IS NULL`
   ).bind(guildId).all()
   const byUser = new Map<string, { discord_id: string; contracts_count: number; contracts_sum: number }>()
+  const contractsByUser = new Map<string, any[]>()
   const currentWeekContracts = new Set<string>()
   for (const r of approved.results as any[]) {
     const day = contractDay(String(r.created_at || ''))
@@ -299,6 +300,16 @@ bonus.get('/:guildId/bonus/overview', async (c) => {
     curUser.contracts_count++
     curUser.contracts_sum += Number(r.price || 0)
     byUser.set(id, curUser)
+    const list = contractsByUser.get(id) || []
+    list.push({
+      id: r.id,
+      contract_type: r.contract_type,
+      price: Number(r.price || 0),
+      created_at: r.created_at,
+      day,
+      status: r.status,
+    })
+    contractsByUser.set(id, list)
   }
 
   // Берём все отчёты: старые строки без week_start/end разбираем из reason.
@@ -348,6 +359,7 @@ bonus.get('/:guildId/bonus/overview', async (c) => {
     return {
       ...row,
       static: (latest as any)?.user_static || staticByUser.get(id) || null,
+      contracts: contractsByUser.get(id) || [],
       report: latest,
       reports: list,
       reports_count: list.length,
@@ -374,13 +386,20 @@ bonus.get('/:guildId/bonus/overview', async (c) => {
   })
 })
 
+// GET /guilds/:guildId/bonus/access - может ли текущий пользователь управлять премиями
+bonus.get('/:guildId/bonus/access', async (c) => {
+  const guildId = c.req.param('guildId')
+  const who = await caller(c, c.env)
+  return c.json({ allowed: !!who && await canManageBonuses(c.env, who, guildId) })
+})
+
 // PUT /guilds/:guildId/bonus/:id/approve - принять (admin/owner, только открытая неделя)
 bonus.put('/:guildId/bonus/:id/approve', async (c) => {
   const guildId = c.req.param('guildId')
   const id = c.req.param('id')
   const who = await caller(c, c.env)
   if (!who || !sameGuild(who, guildId)) return c.json({ error: 'Forbidden' }, 403)
-  if (who.role !== 'owner' && who.role !== 'bot' && who.role !== 'admin') {
+  if (!(await canManageBonuses(c.env, who, guildId))) {
     return c.json({ error: 'Forbidden' }, 403)
   }
 
@@ -401,6 +420,33 @@ bonus.put('/:guildId/bonus/:id/approve', async (c) => {
     'UPDATE bonus_reports SET status = ?, amount = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
   ).bind('approved', amount, id).run()
   const updated = await c.env.DB.prepare('SELECT * FROM bonus_reports WHERE id = ?').bind(id).first()
+
+  const actor = actorLabel(who)
+  await writeActionLog(c.env, guildId, {
+    action: 'bonus_approve',
+    entity_type: 'bonus_report',
+    entity_id: id,
+    actor_discord_id: who?.discord_id,
+    reason: null,
+    details: {
+      recipient: row.recipient_discord_id,
+      week_start: row.week_start, week_end: row.week_end,
+      amount, contracts: calc.contracts, rank: calc.rank, tuning: calc.tuning,
+    },
+  })
+  await postLogEmbed(c.env, guildId, {
+    title: '✅ Премия принята (сайт)',
+    color: 0x2ECC71,
+    fields: [
+      { name: 'Премия', value: `#${id}`, inline: true },
+      { name: 'Пользователь', value: `<@${row.recipient_discord_id}>`, inline: true },
+      { name: 'Неделя', value: `${ruDate(row.week_start)} — ${ruDate(row.week_end)}`, inline: true },
+      { name: 'Сумма', value: String(amount), inline: true },
+      { name: 'Расчёт', value: `контракты ${calc.contracts} • ранг +${calc.rank} • тюнинг +${calc.tuning}`, inline: false },
+      { name: 'Кто принял', value: actor, inline: false },
+    ],
+  })
+
   return c.json({ ...updated as object, calc })
 })
 
@@ -410,7 +456,7 @@ bonus.put('/:guildId/bonus/:id/reject', async (c) => {
   const id = c.req.param('id')
   const who = await caller(c, c.env)
   if (!who || !sameGuild(who, guildId)) return c.json({ error: 'Forbidden' }, 403)
-  if (who.role !== 'owner' && who.role !== 'bot' && who.role !== 'admin') {
+  if (!(await canManageBonuses(c.env, who, guildId))) {
     return c.json({ error: 'Forbidden' }, 403)
   }
 
@@ -424,10 +470,33 @@ bonus.put('/:guildId/bonus/:id/reject', async (c) => {
     return c.json({ error: 'Неделя закрыта: после понедельника решать нельзя' }, 403)
   }
 
+  const reason = String(body.reason || '').trim() || String(row.reason || '')
   await c.env.DB.prepare(
     'UPDATE bonus_reports SET status = ?, reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-  ).bind('rejected', body.reason || row.reason, id).run()
+  ).bind('rejected', reason, id).run()
   const updated = await c.env.DB.prepare('SELECT * FROM bonus_reports WHERE id = ?').bind(id).first()
+
+  const actor = actorLabel(who)
+  await writeActionLog(c.env, guildId, {
+    action: 'bonus_reject',
+    entity_type: 'bonus_report',
+    entity_id: id,
+    actor_discord_id: who?.discord_id,
+    reason,
+    details: { recipient: row.recipient_discord_id, week_start: row.week_start, week_end: row.week_end },
+  })
+  await postLogEmbed(c.env, guildId, {
+    title: '❌ Премия отклонена (сайт)',
+    color: 0xE74C3C,
+    fields: [
+      { name: 'Премия', value: `#${id}`, inline: true },
+      { name: 'Пользователь', value: `<@${row.recipient_discord_id}>`, inline: true },
+      { name: 'Неделя', value: `${ruDate(row.week_start)} — ${ruDate(row.week_end)}`, inline: true },
+      { name: 'Кто отклонил', value: actor, inline: false },
+      { name: 'Причина', value: clip(reason || '—'), inline: false },
+    ],
+  })
+
   return c.json(updated)
 })
 
@@ -436,7 +505,7 @@ bonus.get('/:guildId/bonus/export', async (c) => {
   const guildId = c.req.param('guildId')
   const who = await caller(c, c.env)
   if (!who || !sameGuild(who, guildId)) return c.json({ error: 'Forbidden' }, 403)
-  if (who.role !== 'owner' && who.role !== 'bot' && who.role !== 'admin') {
+  if (!(await canManageBonuses(c.env, who, guildId))) {
     return c.json({ error: 'Forbidden' }, 403)
   }
 

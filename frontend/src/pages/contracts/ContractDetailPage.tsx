@@ -17,6 +17,7 @@ export default function ContractDetailPage() {
   const isAdmin = isOwner || user?.role === 'admin';
   const isStaff = isAdmin || user?.role === 'recruiter';
   const [notes, setNotes] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
   const [msg, setMsg] = useState('');
 
   const { data: ct, isLoading } = useQuery({
@@ -31,6 +32,14 @@ export default function ContractDetailPage() {
   const { data: claimAccess } = useQuery({
     queryKey: ['contract-claim-access', guildId],
     queryFn: async () => (await contractsApi.claimAccess(guildId)).data,
+    enabled: !!guildId,
+    staleTime: 30000,
+    refetchOnWindowFocus: true,
+  });
+
+  const { data: manageAccess } = useQuery({
+    queryKey: ['contract-manage-access', guildId],
+    queryFn: async () => (await contractsApi.manageAccess(guildId)).data,
     enabled: !!guildId,
     staleTime: 30000,
     refetchOnWindowFocus: true,
@@ -53,7 +62,7 @@ export default function ContractDetailPage() {
     onError: (e: any) => setMsg(e.response?.data?.error || 'Ошибка'),
   });
   const remove = useMutation({
-    mutationFn: () => contractsApi.delete(guildId, contractId),
+    mutationFn: (reason: string) => contractsApi.delete(guildId, contractId, reason),
     onSuccess: () => navigate('/contracts'),
     onError: (e: any) => setMsg(e.response?.data?.error || 'Ошибка удаления'),
   });
@@ -71,22 +80,47 @@ export default function ContractDetailPage() {
   const canTake = isStaff && claimAccess?.allowed !== false;
   const canDecide = isAdmin && ct.status === 'pending' && !!ct.claimed_by && (isTaker || isOwner);
   const canRetake = isOwner && ct.status === 'pending' && !!ct.claimed_by && !isTaker;
+  // Удаление — отдельная функция и отдельная роль, не зависящая от принятия/отклонения.
+  const canDelete = isOwner || !!manageAccess?.allowed;
+  const doDelete = () => {
+    const reason = deleteReason.trim();
+    if (!reason) {
+      setMsg('Укажите причину удаления');
+      return;
+    }
+    if (confirm(`Удалить контракт #${ct.id}? Причина: ${reason}`)) remove.mutate(reason);
+  };
 
   return (
     <div className="space-y-6">
       <Link to="/contracts" className="btn btn-secondary inline-flex items-center gap-2">
         <ArrowLeft size={18} /> Все контракты
       </Link>
-      {isAdmin && (
-        <button
-          onClick={() => {
-            if (confirm(`Удалить контракт #${ct?.id}?`)) remove.mutate();
-          }}
-          disabled={remove.isPending || !ct}
-          className="btn btn-secondary inline-flex items-center gap-2 text-red-600 dark:text-red-400 disabled:opacity-40"
-        >
-          <Trash2 size={18} /> Удалить
-        </button>
+      {canDelete && (
+        <div className="card border-red-200 dark:border-red-900/50">
+          <h2 className="font-bold mb-1 flex items-center gap-2 text-red-600 dark:text-red-400">
+            <Trash2 size={18} /> Удаление контракта
+          </h2>
+          <p className="text-sm text-gray-500 mb-2">
+            Отдельная функция: доступна только роли «Управление премиями и контрактами» (и владельцу).
+            Причина обязательна и попадёт в журнал сайта и Discord.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <input
+              value={deleteReason}
+              onChange={(e) => { setDeleteReason(e.target.value); setMsg(''); }}
+              placeholder="Причина удаления"
+              className="input flex-1 min-w-[240px]"
+            />
+            <button
+              onClick={doDelete}
+              disabled={remove.isPending || !deleteReason.trim()}
+              className="btn btn-secondary inline-flex items-center gap-2 text-red-600 dark:text-red-400 disabled:opacity-40"
+            >
+              <Trash2 size={18} /> {remove.isPending ? 'Удаление...' : 'Удалить'}
+            </button>
+          </div>
+        </div>
       )}
 
       {msg && <div className="p-3 bg-red-50 border border-red-300 text-red-800 rounded-lg">{msg}</div>}

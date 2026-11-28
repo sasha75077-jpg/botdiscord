@@ -1,6 +1,10 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
 import { verifyToken } from './auth'
+import {
+  canDeleteContracts, canManageBonuses, writeActionLog, postLogEmbed,
+  actorLabel, clip,
+} from './_log'
 
 const contracts = new Hono<{ Bindings: Env }>()
 
@@ -91,7 +95,11 @@ contracts.get('/:guildId/contracts/', async (c) => {
   let query = 'SELECT * FROM contracts WHERE guild_id = ?'
   const params: any[] = [guildId]
 
-  if (who.role !== 'owner' && who.role !== 'bot' && who.role !== 'admin' && who.role !== 'recruiter') {
+  // Удалённые контракты скрываем; бот при синке просит их явно, чтобы снести зеркало.
+  if (c.req.query('include_deleted') !== '1') query += ' AND deleted_at IS NULL'
+
+  const mayManage = await canManageBonuses(c.env, who, guildId)
+  if (!['owner', 'bot', 'admin', 'recruiter'].includes(who.role) && !mayManage) {
     // Обычный юзер видит только свои (параметр игнорируется)
     if (!who.discord_id) return c.json({ error: 'Forbidden' }, 403)
     query += ' AND discord_id = ?'
@@ -380,6 +388,13 @@ contracts.get('/:guildId/contracts/claim-access', async (c) => {
   })
 })
 
+// GET /guilds/:guildId/contracts/manage-access — право удалять контракты (новая роль)
+contracts.get('/:guildId/contracts/manage-access', async (c) => {
+  const guildId = c.req.param('guildId')
+  const who = await caller(c, c.env)
+  return c.json({ allowed: !!(who && await canDeleteContracts(c.env, who, guildId)) })
+})
+
 // GET /guilds/:guildId/contracts/stats (must be before :contractId route)
 contracts.get('/:guildId/contracts/stats', async (c) => {
   const guildId = c.req.param('guildId')
@@ -394,7 +409,7 @@ contracts.get('/:guildId/contracts/stats', async (c) => {
       status,
       COUNT(*) as count
     FROM contracts
-    WHERE guild_id = ?
+    WHERE guild_id = ? AND deleted_at IS NULL
     GROUP BY status
   `).bind(guildId).all()
 
@@ -416,7 +431,8 @@ contracts.get('/:guildId/contracts/:contractId', async (c) => {
     return c.json({ error: 'Contract not found' }, 404)
   }
 
-  if (who.role !== 'owner' && who.role !== 'bot' && who.role !== 'admin' && who.role !== 'recruiter') {
+  const mayManage = await canManageBonuses(c.env, who, guildId)
+  if (!['owner', 'bot', 'admin', 'recruiter'].includes(who.role) && !mayManage) {
     if (contract.discord_id !== who.discord_id) return c.json({ error: 'Forbidden' }, 403)
   } else if (who.role !== 'owner' && who.role !== 'bot' && who.guild_id !== guildId) {
     return c.json({ error: 'Forbidden' }, 403)
@@ -493,6 +509,11 @@ contracts.put('/:guildId/contracts/:contractId', async (c) => {
     params.push(data.admin_notes)
   }
 
+  if (String(data.status || '').toLowerCase() === 'rejected' && (data.reason || data.admin_notes)) {
+    updates.push('reject_reason = ?')
+    params.push(String(data.reason || data.admin_notes).slice(0, 1000))
+  }
+
   if (updates.length === 0) {
     return c.json({ error: 'No fields to update' }, 400)
   }
@@ -507,22 +528,61 @@ contracts.put('/:guildId/contracts/:contractId', async (c) => {
   return c.json({ message: 'Contract updated' })
 })
 
-// DELETE /guilds/:guildId/contracts/:contractId (admin/owner)
+// DELETE /guilds/:guildId/contracts/:contractId
+// Отдельная функция: только роль «Управление премиями и контрактами» (и владелец).
+// Причина обязательна. Контракт не исчезает бесследно, а помечается удалённым,
+// чтобы бот мог снести своё зеркало и чтобы запись осталась в журнале.
 contracts.delete('/:guildId/contracts/:contractId', async (c) => {
   const guildId = c.req.param('guildId')
   const contractId = c.req.param('contractId')
   const who = await caller(c, c.env)
-  if (!who || (who.role !== 'owner' && who.role !== 'bot')) {
-    if (who?.role !== 'admin' || who?.guild_id !== guildId) {
-      return c.json({ error: 'Forbidden' }, 403)
-    }
+  if (!(await canDeleteContracts(c.env, who, guildId))) {
+    return c.json({ error: 'Удалять контракты может только роль «Управление премиями и контрактами» (или владелец)' }, 403)
   }
 
-  await c.env.DB.prepare(
-    'DELETE FROM contracts WHERE guild_id = ? AND id = ?'
-  ).bind(guildId, contractId).run()
+  const body = await c.req.json<{ reason?: string }>().catch(() => ({}) as any)
+  const reason = String(body.reason || '').trim()
+  if (!reason) return c.json({ error: 'Укажите причину удаления' }, 400)
 
-  return c.json({ message: 'Contract deleted' })
+  const row: any = await c.env.DB.prepare(
+    'SELECT * FROM contracts WHERE guild_id = ? AND id = ? AND deleted_at IS NULL'
+  ).bind(guildId, contractId).first()
+  if (!row) return c.json({ error: 'Contract not found' }, 404)
+
+  await c.env.DB.prepare(
+    `UPDATE contracts SET deleted_at = CURRENT_TIMESTAMP, delete_reason = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE guild_id = ? AND id = ?`
+  ).bind(reason.slice(0, 1000), guildId, contractId).run()
+
+  const actor = actorLabel(who)
+  await writeActionLog(c.env, guildId, {
+    action: 'contract_delete',
+    entity_type: 'contract',
+    entity_id: contractId,
+    actor_discord_id: who?.discord_id,
+    reason,
+    details: {
+      discord_id: row.discord_id,
+      contract_type: row.contract_type,
+      price: row.price,
+      status: row.status,
+      claimed_by: row.claimed_by,
+    },
+  })
+  await postLogEmbed(c.env, guildId, {
+    title: '🗑️ Контракт удалён (сайт)',
+    color: 0xE74C3C,
+    fields: [
+      { name: 'Контракт', value: `#${contractId} • ${row.contract_type || '—'}`, inline: true },
+      { name: 'Статус', value: String(row.status || '—'), inline: true },
+      { name: 'Сумма', value: String(row.price ?? 0), inline: true },
+      { name: 'Пользователь', value: row.discord_id ? `<@${row.discord_id}>` : '—', inline: false },
+      { name: 'Удалил', value: actor, inline: false },
+      { name: 'Причина', value: clip(reason), inline: false },
+    ],
+  })
+
+  return c.json({ message: 'Contract deleted', reason })
 })
 
 export const contractsRoutes = contracts

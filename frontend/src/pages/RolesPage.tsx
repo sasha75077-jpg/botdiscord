@@ -68,6 +68,8 @@ export default function RolesPage() {
   const [adminIds, setAdminIds] = useState<string[]>([]);
   const [recruitIds, setRecruitIds] = useState<string[]>([]);
   const [contractClaimIds, setContractClaimIds] = useState<string[]>([]);
+  const [manageIds, setManageIds] = useState<string[]>([]);
+  const [logChannelId, setLogChannelId] = useState('');
   const [familyIds, setFamilyIds] = useState<string[]>([]);
   const [firstRankIds, setFirstRankIds] = useState<string[]>([]);
   const [callRole, setCallRole] = useState('');
@@ -90,6 +92,11 @@ export default function RolesPage() {
     queryFn: async () => (await guildsApi.getSettings(guildId!)).data,
     enabled: !!guildId,
   });
+  const { data: discordChannels } = useQuery({
+    queryKey: ['discord-channels', guildId],
+    queryFn: async () => (await guildsApi.discordChannels(guildId!)).data,
+    enabled: !!guildId,
+  });
   const { data: permissions } = useQuery({
     queryKey: ['permissions', guildId],
     queryFn: async () => (await permissionsApi.list(guildId!)).data,
@@ -99,6 +106,11 @@ export default function RolesPage() {
     queryFn: async () => (await guildsApi.botLogs(guildId!)).data,
     enabled: !!guildId,
   });
+  const { data: actionLogs } = useQuery({
+    queryKey: ['action-logs', guildId],
+    queryFn: async () => (await guildsApi.actionLogs(guildId!)).data,
+    enabled: !!guildId,
+  });
 
   useEffect(() => {
     const s = settings?.settings || {};
@@ -106,6 +118,8 @@ export default function RolesPage() {
     setAdminIds(split(s.panel_admin_role_ids));
     setRecruitIds(split(s.panel_recruiter_role_ids));
     setContractClaimIds(split(s.contracts_claim_role_ids));
+    setManageIds(split(s.bonus_manage_role_ids));
+    setLogChannelId(String(s.action_log_channel_id || ''));
     setFamilyIds(split(s.family_member_role_ids));
     setFirstRankIds(split(s.first_rank_role_ids));
     setCallRole(String(s.applications_temp_role_id || ''));
@@ -125,6 +139,8 @@ export default function RolesPage() {
       payload.applications_temp_role_id = callRole;
       payload.panel_recruiter_role_ids = recruitIds.join(',');
       payload.contracts_claim_role_ids = contractClaimIds.join(',');
+      payload.bonus_manage_role_ids = manageIds.join(',');
+      payload.action_log_channel_id = logChannelId;
       await guildsApi.updateSettings(guildId!, payload);
     },
     onSuccess: () => {
@@ -219,6 +235,29 @@ export default function RolesPage() {
             selected={contractClaimIds}
             onToggle={(id) => toggle(contractClaimIds, setContractClaimIds, id)}
           />
+        </div>
+        <div className="card">
+          <h2 className="text-xl font-bold mb-1">Управление премиями и контрактами</h2>
+          <p className="text-sm text-gray-500 mb-3">
+            Только эти роли смогут просматривать и принимать премии, а также удалять контракты с указанием причины.
+            Принять/отклонить контракт по-прежнему может только тот, кто его взял (или владелец).
+          </p>
+          <RoleChecklist
+            roles={asArray(discordRoles)}
+            selected={manageIds}
+            onToggle={(id) => toggle(manageIds, setManageIds, id)}
+          />
+          <label className="block text-sm font-medium mt-4 mb-1">Канал логов премий/удалений</label>
+          <select
+            value={logChannelId}
+            onChange={(e) => setLogChannelId(e.target.value)}
+            className="input w-full max-w-md"
+          >
+            <option value="">— не выбран —</option>
+            {asArray(discordChannels?.channels || discordChannels).map((ch: any) => (
+              <option key={ch.id} value={ch.id}>#{ch.name || ch.id}</option>
+            ))}
+          </select>
         </div>
       </div>
       {isOwner || user?.role === 'admin' ? (
@@ -315,6 +354,29 @@ export default function RolesPage() {
             </div>
           ))}
           {perms.length === 0 && <p className="text-gray-500 text-sm">Пока никого.</p>}
+        </div>
+      </div>
+
+      <div className="card">
+        <h2 className="text-xl font-bold mb-3">Журнал действий (премии / удаления)</h2>
+        <div className="space-y-2 max-h-80 overflow-y-auto">
+          {(actionLogs?.logs || []).map((l: any) => {
+            const label: Record<string, string> = {
+              bonus_approve: '✅ Премия принята',
+              bonus_reject: '❌ Премия отклонена',
+              contract_delete: '🗑️ Контракт удалён',
+            };
+            return (
+              <div key={l.id} className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg text-sm">
+                <p className="font-medium">{label[l.action] || l.action}</p>
+                <p className="text-xs text-gray-500 mt-1">
+                  {l.entity_type} #{l.entity_id} • {l.created_at} • {l.actor_username || l.actor_discord_id || 'system'}
+                </p>
+                {l.reason && <p className="text-xs mt-1">Причина: {l.reason}</p>}
+              </div>
+            );
+          })}
+          {(actionLogs?.logs || []).length === 0 && <p className="text-gray-500 text-sm">Действий пока нет.</p>}
         </div>
       </div>
 
