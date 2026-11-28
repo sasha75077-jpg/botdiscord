@@ -4,13 +4,21 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { guildsApi, permissionsApi, asArray } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { useGuildParamSync } from '@/hooks/useGuildParamSync';
-import { Shield, Users, AlertTriangle, CheckCircle } from 'lucide-react';
+import { Shield, Users, AlertTriangle, CheckCircle, Search } from 'lucide-react';
 
 interface DiscordRole {
   id: string;
   name: string;
   color: number;
   position: number;
+}
+
+interface DiscordMember {
+  discord_id: string;
+  username: string;
+  handle: string;
+  avatar: string | null;
+  panel_role: string | null;
 }
 
 function RoleChecklist({
@@ -72,6 +80,9 @@ export default function RolesPage() {
   const [familyIds, setFamilyIds] = useState<string[]>([]);
   const [firstRankIds, setFirstRankIds] = useState<string[]>([]);
   const [callRole, setCallRole] = useState('');
+  const [selectedMemberId, setSelectedMemberId] = useState('');
+  const [memberQuery, setMemberQuery] = useState('');
+  const [manualMode, setManualMode] = useState(false);
   const [newDiscordId, setNewDiscordId] = useState('');
   const [newRole, setNewRole] = useState('recruiter');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -94,6 +105,12 @@ export default function RolesPage() {
   const { data: permissions } = useQuery({
     queryKey: ['permissions', guildId],
     queryFn: async () => (await permissionsApi.list(guildId!)).data,
+  });
+  const { data: membersData, isLoading: membersLoading, isError: membersError } = useQuery({
+    queryKey: ['discord-members', guildId],
+    queryFn: async () => (await guildsApi.discordMembers(guildId!)).data.members as DiscordMember[],
+    enabled: !!guildId && (isOwner || user?.role === 'admin'),
+    staleTime: 5 * 60 * 1000,
   });
   const { data: logs } = useQuery({
     queryKey: ['bot-logs', guildId],
@@ -138,12 +155,16 @@ export default function RolesPage() {
 
   const grant = useMutation({
     mutationFn: async () => {
-      await permissionsApi.assign(guildId!, newDiscordId.trim(), newRole);
+      const target = manualMode ? newDiscordId.trim() : selectedMemberId;
+      if (!target) throw new Error('Выбери участника');
+      await permissionsApi.assign(guildId!, target, newRole);
     },
     onSuccess: () => {
       setMsg({ ok: true, text: 'Роль выдана' });
       setNewDiscordId('');
+      setSelectedMemberId('');
       queryClient.invalidateQueries({ queryKey: ['permissions', guildId] });
+      queryClient.invalidateQueries({ queryKey: ['discord-members', guildId] });
     },
     onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка выдачи' }),
   });
@@ -166,6 +187,14 @@ export default function RolesPage() {
   const perms: any[] = asArray(permissions?.permissions);
   const logItems: any[] = asArray(logs?.logs);
   const grantRoles = isOwner ? ['admin', 'recruiter', 'user'] : ['recruiter', 'user'];
+  const members: DiscordMember[] = asArray(membersData);
+  const memberMap = new Map(members.map((m) => [m.discord_id, m]));
+  const query = memberQuery.trim().toLowerCase();
+  const filteredMembers = members.filter((m) =>
+    !query || `${m.username} ${m.handle} ${m.discord_id}`.toLowerCase().includes(query)
+  );
+  const selectedMember = memberMap.get(selectedMemberId);
+  const canGrant = manualMode ? !!newDiscordId.trim() : !!selectedMemberId;
 
   return (
     <div className="space-y-6">
@@ -289,28 +318,118 @@ export default function RolesPage() {
       </button>
 
       <div className="card">
-        <h2 className="text-xl font-bold mb-3 flex items-center gap-2">
+        <h2 className="text-xl font-bold mb-1 flex items-center gap-2">
           <Users size={22} /> Выдать роль вручную
         </h2>
-        <div className="flex flex-col sm:flex-row gap-3">
-          <input
-            value={newDiscordId}
-            onChange={(e) => setNewDiscordId(e.target.value)}
-            placeholder="Discord ID пользователя"
-            className="input flex-1"
-          />
-          <select value={newRole} onChange={(e) => setNewRole(e.target.value)} className="input">
-            {grantRoles.map((r) => (
-              <option key={r} value={r}>{r}</option>
-            ))}
-          </select>
-          <button onClick={() => grant.mutate()} disabled={grant.isPending || !newDiscordId.trim()} className="btn btn-primary">
-            Выдать
-          </button>
+        <p className="text-sm text-gray-500 mb-4">
+          Выбери участника из списка — Discord ID подставится сам, вводить его вручную не нужно.
+        </p>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs text-gray-500 mb-1 flex items-center gap-1">
+              <Search size={13} /> Поиск по имени или ID
+            </label>
+            <input
+              value={memberQuery}
+              onChange={(e) => setMemberQuery(e.target.value)}
+              placeholder="Например: Moonlight"
+              className="input w-full"
+            />
+            <div className="max-h-72 overflow-y-auto border border-gray-200 dark:border-dark-600 rounded-lg divide-y divide-gray-100 dark:divide-dark-700 mt-2">
+              {membersLoading && <p className="p-3 text-sm text-gray-500">Загружаю участников сервера…</p>}
+              {membersError && (
+                <p className="p-3 text-sm text-red-600 dark:text-red-400">
+                  Не удалось получить список участников. Можно включить ввод ID вручную ниже.
+                </p>
+              )}
+              {!membersLoading && !membersError && filteredMembers.length === 0 && (
+                <p className="p-3 text-sm text-gray-500">Никого не найдено.</p>
+              )}
+              {filteredMembers.map((m) => (
+                <button
+                  key={m.discord_id}
+                  type="button"
+                  onClick={() => setSelectedMemberId(m.discord_id)}
+                  className={`w-full flex items-center gap-3 p-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-700 ${
+                    selectedMemberId === m.discord_id
+                      ? 'bg-primary-50 dark:bg-primary-900/20 ring-1 ring-primary-500'
+                      : ''
+                  }`}
+                >
+                  {m.avatar ? (
+                    <img src={m.avatar} alt="" className="w-8 h-8 rounded-full flex-shrink-0" />
+                  ) : (
+                    <div className="w-8 h-8 rounded-full bg-gray-200 dark:bg-dark-600 flex items-center justify-center font-bold flex-shrink-0">
+                      {m.username[0] || '?'}
+                    </div>
+                  )}
+                  <span className="flex-1 min-w-0">
+                    <span className="block font-semibold truncate">{m.username}</span>
+                    <span className="block text-xs text-gray-500 truncate">
+                      {m.panel_role ? `Право: ${m.panel_role}` : m.handle}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-mono text-gray-400 flex-shrink-0">{m.discord_id}</span>
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 mt-2 text-sm text-gray-500">
+              <input
+                type="checkbox"
+                checked={manualMode}
+                onChange={(e) => setManualMode(e.target.checked)}
+                className="w-4 h-4"
+              />
+              Не нашел в списке — ввести Discord ID вручную
+            </label>
+            {manualMode && (
+              <input
+                value={newDiscordId}
+                onChange={(e) => setNewDiscordId(e.target.value)}
+                placeholder="Discord ID пользователя"
+                className="input w-full mt-2"
+              />
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-700">
+              <p className="text-xs text-gray-500 mb-1">Выбранный участник</p>
+              {selectedMember && !manualMode ? (
+                <div className="flex items-center gap-2">
+                  {selectedMember.avatar && (
+                    <img src={selectedMember.avatar} alt="" className="w-8 h-8 rounded-full" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-semibold truncate">{selectedMember.username}</p>
+                    <p className="text-xs font-mono text-gray-500">{selectedMember.discord_id}</p>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-500">
+                  {manualMode ? (newDiscordId || 'Введи Discord ID') : 'Выбери участника в списке'}
+                </p>
+              )}
+            </div>
+            <label className="block text-xs text-gray-500">Роль</label>
+            <select value={newRole} onChange={(e) => setNewRole(e.target.value)} className="input w-full">
+              {grantRoles.map((r) => (
+                <option key={r} value={r}>{r}</option>
+              ))}
+            </select>
+            <button
+              onClick={() => grant.mutate()}
+              disabled={grant.isPending || !canGrant}
+              className="btn btn-primary disabled:opacity-40"
+            >
+              Выдать роль
+            </button>
+            {!isOwner && (
+              <p className="text-sm text-gray-500">Админ может выдавать только recruiter/user.</p>
+            )}
+          </div>
         </div>
-        {!isOwner && (
-          <p className="text-sm text-gray-500 mt-2">Админ может выдавать только recruiter/user.</p>
-        )}
       </div>
 
       <div className="card">
@@ -319,7 +438,8 @@ export default function RolesPage() {
           {perms.map((p: any) => (
             <div key={p.discord_id} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-dark-700 rounded-lg">
               <div>
-                <p className="font-mono font-semibold">{p.discord_id}</p>
+                <p className="font-semibold">{memberMap.get(p.discord_id)?.username || p.discord_id}</p>
+                <p className="text-xs font-mono text-gray-400">{p.discord_id}</p>
                 <p className="text-sm text-gray-500">
                   {p.role} • {p.assigned_by === 'discord-sync' ? 'авто (Discord-роль)' : `выдал: ${p.assigned_by || '—'}`}
                 </p>

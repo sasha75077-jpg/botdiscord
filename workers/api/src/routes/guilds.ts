@@ -182,6 +182,67 @@ guilds.get('/:guildId/discord-roles', async (c) => {
   })
 })
 
+// GET /guilds/:guildId/discord-members - участники сервера для выбора при выдаче роли
+guilds.get('/:guildId/discord-members', async (c) => {
+  const header = c.req.header('Authorization')
+  if (!header?.startsWith('Bearer ')) return c.json({ error: 'Forbidden' }, 403)
+  const token = header.substring(7)
+  const isBot = !!c.env.SYNC_SECRET && token === c.env.SYNC_SECRET
+  const guildId = c.req.param('guildId')
+  if (!isBot) {
+    const payload: any = await verifyToken(token, c.env.SECRET_KEY)
+    if (!payload || (payload.role !== 'owner' && payload.role !== 'admin')) {
+      return c.json({ error: 'Admin access required' }, 403)
+    }
+    if (payload.role !== 'owner' && payload.guild_id !== guildId) {
+      return c.json({ error: 'Forbidden' }, 403)
+    }
+  }
+  if (!c.env.DISCORD_BOT_TOKEN) {
+    return c.json({ error: 'Discord bot token not configured' }, 502)
+  }
+
+  // Discord отдаёт максимум 1000 участников за запрос — листаем по after.
+  const raw: Array<{
+    user: { id: string; username: string; global_name?: string | null; avatar: string | null; bot?: boolean };
+  }> = []
+  let after: string | null = null
+  for (let page = 0; page < 5; page++) {
+    const url = `${c.env.DISCORD_API_ENDPOINT}/guilds/${guildId}/members?limit=1000`
+      + (after ? `&after=${encodeURIComponent(after)}` : '')
+    const resp = await fetch(url, { headers: { Authorization: `Bot ${c.env.DISCORD_BOT_TOKEN}` } })
+    if (!resp.ok) return c.json({ error: 'Failed to fetch Discord members' }, 502)
+    const chunk = await resp.json<typeof raw>()
+    raw.push(...chunk)
+    if (chunk.length < 1000) break
+    after = chunk[chunk.length - 1]?.user?.id || null
+    if (!after) break
+  }
+
+  const perms = await c.env.DB.prepare(
+    'SELECT discord_id, role FROM permissions WHERE guild_id = ?'
+  ).bind(guildId).all()
+  const permMap: Record<string, string> = {}
+  for (const p of perms.results as Array<{ discord_id: string; role: string }>) {
+    permMap[p.discord_id] = p.role
+  }
+
+  const members = raw
+    .filter((m) => m.user && !m.user.bot)
+    .map((m) => ({
+      discord_id: m.user.id,
+      username: m.user.global_name || m.user.username,
+      handle: m.user.username,
+      avatar: m.user.avatar
+        ? `https://cdn.discordapp.com/avatars/${m.user.id}/${m.user.avatar}.png?size=128`
+        : null,
+      panel_role: permMap[m.user.id] || null,
+    }))
+    .sort((a, b) => a.username.localeCompare(b.username))
+
+  return c.json({ members, total: members.length })
+})
+
 // GET /guilds/:guildId/discord-channels - текстовые каналы (для выбора логов)
 guilds.get('/:guildId/discord-channels', async (c) => {
   const header = c.req.header('Authorization')

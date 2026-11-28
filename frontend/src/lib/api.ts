@@ -165,6 +165,7 @@ export const guildsApi = {
       params: { is_enabled: isEnabled },
     }),
   discordRoles: (guildId: string) => api.get(`/guilds/${guildId}/discord-roles`),
+  discordMembers: (guildId: string) => api.get(`/guilds/${guildId}/discord-members`),
   leaderboard: (guildId: string) => api.get(`/guilds/${guildId}/leaderboard`),
   family: (guildId: string) => api.get(`/guilds/${guildId}/family`),
   dashboard: (guildId: string) => api.get(`/guilds/${guildId}/dashboard`),
