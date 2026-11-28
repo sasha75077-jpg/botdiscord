@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { authApi } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { LogIn, User as UserIcon } from 'lucide-react';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const sessionExpired = new URLSearchParams(location.search).get('reason') === 'expired';
   const { login } = useAuthStore();
   const [activeTab, setActiveTab] = useState<'owner' | 'discord'>('discord');
   const [email, setEmail] = useState('');
@@ -79,6 +81,12 @@ export default function LoginPage() {
               Owner
             </button>
           </div>
+
+          {sessionExpired && (
+            <div className="mb-4 p-3 bg-amber-100 dark:bg-amber-900/30 border border-amber-400 dark:border-amber-800 text-amber-800 dark:text-amber-300 rounded-lg text-sm">
+              Сессия истекла — войди заново.
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 p-3 bg-red-100 dark:bg-red-900/30 border border-red-400 dark:border-red-800 text-red-700 dark:text-red-300 rounded-lg">

@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
-import { authApi } from '@/lib/api';
+import {
+  authApi,
+  accessTokenExpiry,
+  refreshAccessToken,
+  forceLogout,
+  REFRESH_AHEAD_MS,
+} from '@/lib/api';
 import ErrorBoundary from '@/components/ErrorBoundary';
 
 // Pages
@@ -35,7 +41,7 @@ import AdminLayout from '@/layouts/AdminLayout';
 import UserLayout from '@/layouts/UserLayout';
 
 function App() {
-  const { isAuthenticated, user, login } = useAuthStore();
+  const { isAuthenticated, user, login, accessToken } = useAuthStore();
   const [sessionReady, setSessionReady] = useState(false);
 
   // Тихо обновить сессию при загрузке: роль могла измениться (сверка выдала права).
@@ -56,13 +62,28 @@ function App() {
         const me = await authApi.getCurrentUser();
         login(data.access_token, data.refresh_token, me.data);
       } catch {
-        // refresh мертв - перелогин через обычную ошибку API
+        // refresh мертв — не оставляем «живой» вид с мертвым токеном (он
+        // давал бы 403 на каждом запросе), сразу уводим на перелогин.
+        forceLogout('expired');
       } finally {
         setSessionReady(true);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Фоновая «подзарядка» сессии: если долго сидишь на странице и ничего не
+  // нажимаешь, токен всё равно обновится заранее. Если refresh уже мертв —
+  // панель сама уйдет на логин, вместо пачки 403.
+  useEffect(() => {
+    if (!isAuthenticated || !accessToken || !sessionReady) return;
+    const exp = accessTokenExpiry();
+    const delay = exp ? Math.max(exp - Date.now() - REFRESH_AHEAD_MS, 15_000) : 15_000;
+    const timer = window.setTimeout(() => {
+      refreshAccessToken().catch(() => forceLogout('expired'));
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [isAuthenticated, accessToken, sessionReady]);
 
   // Не рендерим админку до подтверждения сессии: иначе компоненты успеют
   // послать запросы со старым guild_id из persist-стора → 403.

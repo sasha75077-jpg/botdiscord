@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { href } from './nav';
+import { useAuthStore } from '@/store/authStore';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -17,20 +18,45 @@ export const api = axios.create({
   },
 });
 
-// Interceptor для добавления токена
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('access_token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
-
 // Один refresh на всех параллельных запросов (иначе 6 запросов с 403
 // порождают 6 одинаковых /auth/refresh — stampede).
 let refreshPromise: Promise<{ access_token: string; refresh_token: string }> | null = null;
+let leavingToLogin = false;
 
-function refreshSession(): Promise<{ access_token: string; refresh_token: string }> {
+// За сколько секунд до exp начинать обновлять токен. Иначе последний запрос
+// перед истечением улетает уже с мертвым токеном и получает 403.
+export const REFRESH_AHEAD_MS = 2 * 60 * 1000;
+
+export function accessTokenExpiry(): number {
+  const token = localStorage.getItem('access_token');
+  if (!token) return 0;
+  try {
+    const payload = JSON.parse(
+      atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))
+    );
+    return Number(payload.exp || 0) * 1000;
+  } catch {
+    return 0;
+  }
+}
+
+function tokenExpiring(): boolean {
+  const exp = accessTokenExpiry();
+  return !exp || exp - Date.now() <= REFRESH_AHEAD_MS;
+}
+
+export function forceLogout(reason = 'expired'): void {
+  if (leavingToLogin) return;
+  leavingToLogin = true;
+  try { useAuthStore.getState().logout(); } catch { /* store ещё не смонтирован */ }
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  const target = href(`/login?reason=${encodeURIComponent(reason)}`);
+  if (window.location.href.includes('#/login')) return;
+  window.location.replace(target);
+}
+
+export function refreshAccessToken(): Promise<{ access_token: string; refresh_token: string }> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       const refreshToken = localStorage.getItem('refresh_token');
@@ -40,52 +66,60 @@ function refreshSession(): Promise<{ access_token: string; refresh_token: string
       });
       localStorage.setItem('access_token', data.access_token);
       localStorage.setItem('refresh_token', data.refresh_token);
+      // Держим Zustand в синхроне: иначе persist подсунет старый токен
+      // при следующей гидрации и сессия снова «умрет» через час.
+      useAuthStore.setState({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+      });
+      leavingToLogin = false;
       return data;
-    })().finally(() => {
+    })().catch((e) => {
+      forceLogout('expired');
+      throw e;
+    }).finally(() => {
       refreshPromise = null;
     });
   }
   return refreshPromise;
 }
 
-function tokenExpired(): boolean {
+// Перед каждым запросом: если токен вот-вот истечет — обновляем его
+// молча, чтобы API вообще не увидел просроченный токен и не отдал 403.
+api.interceptors.request.use(async (config) => {
+  if ((config.url || '').includes('/auth/refresh')) return config;
   const token = localStorage.getItem('access_token');
-  if (!token) return true;
-  try {
-    const payload = JSON.parse(
-      atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))
-    );
-    return !payload.exp || payload.exp * 1000 <= Date.now();
-  } catch {
-    return true;
+  if (token && tokenExpiring()) {
+    const data = await refreshAccessToken();
+    config.headers.Authorization = `Bearer ${data.access_token}`;
+  } else if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
-}
+  return config;
+});
 
-// Interceptor для обработки ошибок авторизации
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
 
-    // 403 у валидного токена — это реальный отказ в доступе к гильдии,
-    // refresh его не вылечит (вернёт токен с тем же guild_id). Раньше
-    // рефрешили любой 403: получали 7 /auth/refresh подряд и всё равно 403.
-    const status = error.response?.status;
-    const shouldRefresh = status === 401 || (status === 403 && tokenExpired());
-    if (shouldRefresh && !originalRequest._retry) {
-      originalRequest._retry = true;
-
-      try {
-        const data = await refreshSession();
-        originalRequest.headers.Authorization = `Bearer ${data.access_token}`;
-        return api(originalRequest);
-      } catch (refreshError) {
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('refresh_token');
-        window.location.href = href('/login');
-        return Promise.reject(refreshError);
-      }
+    // Ответ на сам /auth/refresh обрабатывает вызывающий код (он же выведет
+    // пользователя), иначе получаем рекурсию.
+    if ((originalRequest?.url || '').includes('/auth/refresh')) {
+      return Promise.reject(error);
     }
+
+    const status = error.response?.status;
+    // 403 у валидного токена — реальный отказ в правах, refresh его не лечит.
+    // 403 у просроченного — это и есть «долго сидел в сессии».
+    const expired = status === 401 || (status === 403 && tokenExpiring());
+    if (expired && !originalRequest._retry) {
+      originalRequest._retry = true;
+      const data = await refreshAccessToken();
+      originalRequest.headers.Authorization = `Bearer ${data.access_token}`;
+      return api(originalRequest);
+    }
+    if (status === 401) forceLogout('expired');
 
     return Promise.reject(error);
   }
