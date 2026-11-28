@@ -66,7 +66,7 @@ sync.post('/:guildId/applications/sync', async (c) => {
       await writeActionLog(c.env, guildId, {
         action: status === 'approved' ? 'application_approved' : 'application_rejected',
         entity_type: 'application',
-        entity_id: String(existing.id),
+        entity_id: body.external_id || String(existing.id),
         actor_discord_id: body.decided_by || null,
         reason: body.reason || null,
         details: { source: 'discord_bot' },
@@ -76,7 +76,7 @@ sync.post('/:guildId/applications/sync', async (c) => {
       await writeActionLog(c.env, guildId, {
         action: 'application_kick',
         entity_type: 'application',
-        entity_id: String(existing.id),
+        entity_id: body.external_id || String(existing.id),
         actor_discord_id: body.decided_by || null,
         reason: kick.result,
         details: { detail: kick.detail, attempted_at: kick.at },
@@ -99,7 +99,7 @@ sync.post('/:guildId/applications/sync', async (c) => {
     await writeActionLog(c.env, guildId, {
       action: 'application_kick',
       entity_type: 'application',
-      entity_id: String(res.meta.last_row_id),
+      entity_id: body.external_id || String(res.meta.last_row_id),
       actor_discord_id: body.decided_by || null,
       reason: kick.result,
       details: { detail: kick.detail, attempted_at: kick.at },
