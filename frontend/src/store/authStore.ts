@@ -41,6 +41,31 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'auth-storage',
+      // Persist хранит user отдельно от localStorage-токенов. После
+      // /auth/switch или /auth/refresh они могут разойтись: токен уже с
+      // новой гильдией, а в store — старая. Компоненты читают guild_id из
+      // store и шлют запросы не туда → 403 от requireAuth. Сверяем с JWT
+      // прямо при гидрации (синхронно, ДО первого рендера).
+      merge: (persisted, current) => {
+        const merged = { ...current, ...(persisted as Partial<AuthState>) } as AuthState;
+        const token = merged.accessToken || localStorage.getItem('access_token');
+        if (token && merged.user) {
+          try {
+            const payload = JSON.parse(
+              atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))
+            );
+            if (payload.guild_id !== undefined) {
+              merged.user = { ...merged.user, guild_id: payload.guild_id };
+            }
+            if (payload.role) {
+              merged.user = { ...merged.user, role: payload.role };
+            }
+          } catch {
+            // Битый токен — пропускаем, его всё равно заменит refresh.
+          }
+        }
+        return merged;
+      },
     }
   )
 );

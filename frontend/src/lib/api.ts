@@ -26,33 +26,57 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// Один refresh на всех параллельных запросов (иначе 6 запросов с 403
+// порождают 6 одинаковых /auth/refresh — stampede).
+let refreshPromise: Promise<{ access_token: string; refresh_token: string }> | null = null;
+
+function refreshSession(): Promise<{ access_token: string; refresh_token: string }> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const refreshToken = localStorage.getItem('refresh_token');
+      if (!refreshToken) throw new Error('No refresh token');
+      const { data } = await axios.post(`${API_BASE_URL}/auth/refresh`, {
+        refresh_token: refreshToken,
+      });
+      localStorage.setItem('access_token', data.access_token);
+      localStorage.setItem('refresh_token', data.refresh_token);
+      return data;
+    })().finally(() => {
+      refreshPromise = null;
+    });
+  }
+  return refreshPromise;
+}
+
+function tokenExpired(): boolean {
+  const token = localStorage.getItem('access_token');
+  if (!token) return true;
+  try {
+    const payload = JSON.parse(
+      atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))
+    );
+    return !payload.exp || payload.exp * 1000 <= Date.now();
+  } catch {
+    return true;
+  }
+}
+
 // Interceptor для обработки ошибок авторизации
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
 
-    // API отдает 403 и на протухший токен (не только 401) — например,
-    // /dashboard без валидного access_token. Если реагировать только на 401,
-    // истекший токен навсегда оставляет панель пустой. _retry гарантирует,
-    // что на реальной нехватке прав будет ровно одна попытка refresh.
+    // 403 у валидного токена — это реальный отказ в доступе к гильдии,
+    // refresh его не вылечит (вернёт токен с тем же guild_id). Раньше
+    // рефрешили любой 403: получали 7 /auth/refresh подряд и всё равно 403.
     const status = error.response?.status;
-    if ((status === 401 || status === 403) && !originalRequest._retry) {
+    const shouldRefresh = status === 401 || (status === 403 && tokenExpired());
+    if (shouldRefresh && !originalRequest._retry) {
       originalRequest._retry = true;
 
       try {
-        const refreshToken = localStorage.getItem('refresh_token');
-        if (!refreshToken) {
-          throw new Error('No refresh token');
-        }
-
-        const { data } = await axios.post(`${API_BASE_URL}/auth/refresh`, {
-          refresh_token: refreshToken,
-        });
-
-        localStorage.setItem('access_token', data.access_token);
-        localStorage.setItem('refresh_token', data.refresh_token);
-
+        const data = await refreshSession();
         originalRequest.headers.Authorization = `Bearer ${data.access_token}`;
         return api(originalRequest);
       } catch (refreshError) {

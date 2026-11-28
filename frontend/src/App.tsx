@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
 import { authApi } from '@/lib/api';
@@ -36,13 +36,20 @@ import UserLayout from '@/layouts/UserLayout';
 
 function App() {
   const { isAuthenticated, user, login } = useAuthStore();
+  const [sessionReady, setSessionReady] = useState(false);
 
   // Тихо обновить сессию при загрузке: роль могла измениться (сверка выдала права).
   // refresh выдает токены уже с актуальной ролью из базы.
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated) {
+      setSessionReady(true);
+      return;
+    }
     const refresh = localStorage.getItem('refresh_token');
-    if (!refresh) return;
+    if (!refresh) {
+      setSessionReady(true);
+      return;
+    }
     (async () => {
       try {
         const { data } = await authApi.refreshToken(refresh);
@@ -50,10 +57,22 @@ function App() {
         login(data.access_token, data.refresh_token, me.data);
       } catch {
         // refresh мертв - перелогин через обычную ошибку API
+      } finally {
+        setSessionReady(true);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Не рендерим админку до подтверждения сессии: иначе компоненты успеют
+  // послать запросы со старым guild_id из persist-стора → 403.
+  if (isAuthenticated && !sessionReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-dark-900 text-gray-300">
+        Загрузка сессии...
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return (
