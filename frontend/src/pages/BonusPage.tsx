@@ -45,6 +45,7 @@ export default function BonusPage() {
   const [filterUser, setFilterUser] = useState('');
   const [msg, setMsg] = useState('');
   const [weekOffset, setWeekOffset] = useState(0);
+  const [scope, setScope] = useState<'all' | 'week'>('all');
   const [exportComment, setExportComment] = useState('');
 
   const week = mskWeek(weekOffset);
@@ -67,10 +68,14 @@ export default function BonusPage() {
     refetchInterval: 10000,
   });
 
-  const { data: overview, isLoading: overviewLoading } = useQuery({
-    queryKey: ['bonus-overview', guildId, week.start, week.end],
+  const { data: overview, isLoading: overviewLoading, error: overviewError } = useQuery({
+    queryKey: ['bonus-overview', guildId, scope, week.start, week.end],
     queryFn: async () =>
-      (await bonusApi.overview(guildId, { week_start: week.start, week_end: week.end })).data,
+      (await bonusApi.overview(guildId, {
+        week_start: week.start,
+        week_end: week.end,
+        all: scope === 'all' ? 1 : 0,
+      })).data,
     enabled: !!guildId && isAdmin,
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -149,6 +154,9 @@ export default function BonusPage() {
     ? Number(overview.approved_count || 0)
     : weekCountReports;
   const overviewUsers: any[] = asArray(overview?.users);
+  const scopeLabel = scope === 'all'
+    ? 'все недели'
+    : `${ruDate(week.start)} — ${ruDate(week.end)}`;
 
   const exportTXT = () => {
     const params = new URLSearchParams();
@@ -190,6 +198,11 @@ export default function BonusPage() {
       </div>
 
       {msg && <div className="p-3 bg-red-50 border border-red-300 text-red-800 rounded-lg">{msg}</div>}
+      {isAdmin && overviewError && (
+        <div className="p-3 bg-red-50 border border-red-300 text-red-800 rounded-lg">
+          Не удалось загрузить сводку: {(overviewError as any)?.response?.data?.error || 'попробуй обновить'}
+        </div>
+      )}
 
       <div className="card">
         <div className="flex items-center gap-2 mb-3 flex-wrap">
@@ -210,6 +223,30 @@ export default function BonusPage() {
               </button>
             ))}
           </div>
+          {isAdmin && (
+            <div className="flex gap-1">
+              <button
+                onClick={() => setScope('all')}
+                className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
+                  scope === 'all'
+                    ? 'bg-primary-600 text-white'
+                    : 'bg-gray-100 dark:bg-dark-700 text-gray-700 dark:text-gray-300'
+                }`}
+              >
+                Все недели
+              </button>
+              <button
+                onClick={() => setScope('week')}
+                className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
+                  scope === 'week'
+                    ? 'bg-primary-600 text-white'
+                    : 'bg-gray-100 dark:bg-dark-700 text-gray-700 dark:text-gray-300'
+                }`}
+              >
+                Только неделя
+              </button>
+            </div>
+          )}
           <button
             onClick={() => { invalidateAll(); queryClient.invalidateQueries({ queryKey: ['my-approved', guildId] }); }}
             title="Обновить"
@@ -228,7 +265,7 @@ export default function BonusPage() {
       <div className="card bg-gradient-to-br from-green-50 to-green-100 dark:from-green-900/20 dark:to-green-800/20 border-green-200 dark:border-green-800">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div>
-            <p className="text-xs text-green-700 dark:text-green-300">Принятых контрактов</p>
+            <p className="text-xs text-green-700 dark:text-green-300">Принятых контрактов ({scopeLabel})</p>
             <p className="text-2xl font-bold text-green-900 dark:text-green-100">{totalContracts}</p>
           </div>
           <div>
@@ -236,7 +273,7 @@ export default function BonusPage() {
             <p className="text-2xl font-bold text-green-900 dark:text-green-100">{totalContractsSum.toLocaleString('ru-RU')}</p>
           </div>
           <div>
-            <p className="text-xs text-green-700 dark:text-green-300">Принятых премий</p>
+            <p className="text-xs text-green-700 dark:text-green-300">Принятых премий ({scopeLabel})</p>
             <p className="text-2xl font-bold text-green-900 dark:text-green-100">{approvedCount}</p>
           </div>
           <div>
@@ -310,7 +347,11 @@ export default function BonusPage() {
             {overviewLoading ? (
               <p className="text-gray-500">Загрузка...</p>
             ) : overviewUsers.length === 0 ? (
-              <p className="text-gray-500">За эту неделю принятых контрактов нет.</p>
+              <p className="text-gray-500">
+                {scope === 'all'
+                  ? 'Пока нет пользователей с принятыми контрактами.'
+                  : `За неделю ${scopeLabel} принятых контрактов нет.`}
+              </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -321,13 +362,17 @@ export default function BonusPage() {
                       <th className="py-2 pr-3">Контрактов</th>
                       <th className="py-2 pr-3">Сумма контрактов</th>
                       <th className="py-2 pr-3">Премия</th>
+                      <th className="py-2 pr-3">Неделя</th>
+                      <th className="py-2 pr-3">История</th>
                       <th className="py-2">Действие</th>
                     </tr>
                   </thead>
                   <tbody>
                     {overviewUsers.map((u: any) => {
                       const r = u.report;
+                      const list: any[] = Array.isArray(u.reports) ? u.reports : [];
                       const status = r?.status || 'не подана';
+                      const reportLocked = weekLocked(r?.week_end || '');
                       return (
                         <tr key={u.discord_id} className="border-b dark:border-dark-700 last:border-0">
                           <td className="py-2 pr-3">
@@ -349,22 +394,53 @@ export default function BonusPage() {
                             }`}>
                               {status}{r?.amount ? ` • ${r.amount}` : ''}
                             </span>
-                            {r?.reason && <span className="block text-xs text-red-500 mt-1">{r.reason}</span>}
+                            {Number(u.rejected_count || 0) > 0 && (
+                              <span className="block text-xs text-red-500 mt-1">
+                                Отклонений: {u.rejected_count}
+                              </span>
+                            )}
+                            {r?.status === 'rejected' && r?.reason && (
+                              <span className="block text-xs text-red-500 mt-1">{r.reason}</span>
+                            )}
+                          </td>
+                          <td className="py-2 pr-3 text-xs">
+                            {r?.week_start || r?.week_end
+                              ? `${r.week_start ? ruDate(r.week_start) : '—'} — ${r.week_end ? ruDate(r.week_end) : '—'}`
+                              : '—'}
+                          </td>
+                          <td className="py-2 pr-3">
+                            {list.length ? (
+                              <details className="text-xs">
+                                <summary className="cursor-pointer text-primary-600 dark:text-primary-400">
+                                  Все ({list.length})
+                                </summary>
+                                <ul className="mt-1 space-y-1">
+                                  {list.map((h: any) => (
+                                    <li key={h.id} className="text-gray-600 dark:text-gray-400">
+                                      #{h.id} • {h.status} • {h.week_start ? ruDate(h.week_start) : '—'}..
+                                      {h.week_end ? ruDate(h.week_end) : '—'} • {h.amount ?? 0}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </details>
+                            ) : (
+                              <span className="text-gray-500">Не подавалась</span>
+                            )}
                           </td>
                           <td className="py-2">
                             <div className="flex gap-2 flex-wrap">
-                              {(!r || r.status === 'rejected') && (
+                              {u.can_submit && (!r || r.status === 'rejected') && (
                                 <button
                                   onClick={() => submit.mutate(u.discord_id)}
-                                  disabled={submit.isPending || locked || weekOffset !== 0 || u.contracts_count === 0}
+                                  disabled={submit.isPending || locked}
                                   className="btn btn-secondary text-xs flex items-center gap-1 disabled:opacity-40"
-                                  title={locked ? 'Неделя закрыта' : weekOffset !== 0 ? 'Подача только за текущую неделю' : ''}
+                                  title={locked ? 'Неделя закрыта' : ''}
                                 >
                                   <Send size={13} /> {r ? 'Повторно подать' : 'Подать'}
                                 </button>
                               )}
                               {r?.status === 'pending' && (
-                                locked ? (
+                                reportLocked ? (
                                   <span className="text-xs text-gray-500">Неделя закрыта</span>
                                 ) : (
                                   <>

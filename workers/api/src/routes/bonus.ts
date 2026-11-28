@@ -50,6 +50,20 @@ function ruDate(iso: string): string {
   return m ? `${m[3]}.${m[2]}.${m[1]}` : iso || ''
 }
 
+// Старые строки приходят только с reason = "2026-04-20..2026-04-26".
+function reportWeek(r: any): { week_start: string; week_end: string } {
+  let start = String(r?.week_start || '')
+  let end = String(r?.week_end || '')
+  if (!start || !end) {
+    const m = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})/.exec(String(r?.reason || ''))
+    if (m) {
+      start = start || m[1]
+      end = end || m[2]
+    }
+  }
+  return { week_start: start, week_end: end }
+}
+
 function currentWeek(): { week_start: string; week_end: string } {
   const now = new Date()
   const day = (now.getUTCDay() + 6) % 7
@@ -254,8 +268,9 @@ bonus.get('/:guildId/bonus/preview', async (c) => {
   return c.json({ ...cur, ...calc })
 })
 
-// GET /guilds/:guildId/bonus/overview?week_start=&week_end= - сводка по пользователям (admin+)
-// Показывает всех, у кого за неделю есть принятые контракты, и состояние премии.
+// GET /guilds/:guildId/bonus/overview?week_start=&week_end=&all=1 - сводка (admin+)
+// all=1: все пользователи с принятыми контрактами и вся история премий.
+// Иначе: только выбранная неделя (старое поведение).
 bonus.get('/:guildId/bonus/overview', async (c) => {
   const guildId = c.req.param('guildId')
   const who = await caller(c, c.env)
@@ -265,54 +280,97 @@ bonus.get('/:guildId/bonus/overview', async (c) => {
   const cur = currentWeek()
   const weekStart = c.req.query('week_start') || cur.week_start
   const weekEnd = c.req.query('week_end') || cur.week_end
+  const all = c.req.query('all') === '1' || c.req.query('all') === 'true'
 
   const approved = await c.env.DB.prepare(
     `SELECT discord_id, contract_type, price, created_at FROM contracts
      WHERE guild_id = ? AND status = 'approved'`
   ).bind(guildId).all()
   const byUser = new Map<string, { discord_id: string; contracts_count: number; contracts_sum: number }>()
+  const currentWeekContracts = new Set<string>()
   for (const r of approved.results as any[]) {
     const day = contractDay(String(r.created_at || ''))
-    if (!day || day < weekStart || day > weekEnd) continue
+    if (!day) continue
     const id = String(r.discord_id || '')
     if (!id) continue
+    if (day >= cur.week_start && day <= cur.week_end) currentWeekContracts.add(id)
+    if (!all && (day < weekStart || day > weekEnd)) continue
     const curUser = byUser.get(id) || { discord_id: id, contracts_count: 0, contracts_sum: 0 }
     curUser.contracts_count++
     curUser.contracts_sum += Number(r.price || 0)
     byUser.set(id, curUser)
   }
 
+  // Берём все отчёты: старые строки без week_start/end разбираем из reason.
   const reports = await c.env.DB.prepare(
     `SELECT b.*, u.static as user_static FROM bonus_reports b
      LEFT JOIN users u ON u.discord_id = b.recipient_discord_id AND u.guild_id = b.guild_id
-     WHERE b.guild_id = ? AND b.week_start = ? AND b.week_end = ?
-     ORDER BY b.created_at DESC`
-  ).bind(guildId, weekStart, weekEnd).all()
+     WHERE b.guild_id = ? ORDER BY b.id DESC`
+  ).bind(guildId).all()
   const reportByUser = new Map<string, any>()
-  for (const r of reports.results as any[]) {
-    const id = String(r.recipient_discord_id || '')
-    if (id && !reportByUser.has(id)) reportByUser.set(id, r)
+  const reportsByUser = new Map<string, any[]>()
+  const currentWeekReportStatuses = new Map<string, Set<string>>()
+  for (const raw of reports.results as any[]) {
+    const id = String(raw.recipient_discord_id || '')
+    if (!id) continue
+    const w = reportWeek(raw)
+    const r = { ...raw, week_start: w.week_start, week_end: w.week_end }
+    if (w.week_start === cur.week_start && w.week_end === cur.week_end) {
+      const st = currentWeekReportStatuses.get(id) || new Set<string>()
+      st.add(String(raw.status || ''))
+      currentWeekReportStatuses.set(id, st)
+    }
+    if (!all && (w.week_start !== weekStart || w.week_end !== weekEnd)) continue
+    const list = reportsByUser.get(id) || []
+    list.push(r)
+    reportsByUser.set(id, list)
+    if (!reportByUser.has(id)) reportByUser.set(id, r) // FIRST = самый свежий
   }
-  // В сводку попадают и те, у кого премия уже есть, но контракты в базе не найдены.
-  for (const [id, r] of reportByUser) {
+
+  // В сводку попадают и те, у кого премия есть, а контракты в базе не найдены.
+  for (const id of reportsByUser.keys()) {
     if (!byUser.has(id)) byUser.set(id, { discord_id: id, contracts_count: 0, contracts_sum: 0 })
   }
 
-  const rows = [...byUser.values()].map((row) => ({
-    ...row,
-    static: (reportByUser.get(row.discord_id) as any)?.user_static || null,
-    report: reportByUser.get(row.discord_id) || null,
-  }))
+  const statics = await c.env.DB.prepare(
+    'SELECT discord_id, static FROM users WHERE guild_id = ?'
+  ).bind(guildId).all()
+  const staticByUser = new Map<string, string>()
+  for (const r of statics.results as any[]) {
+    staticByUser.set(String(r.discord_id), String(r.static || ''))
+  }
+
+  const rows = [...byUser.values()].map((row) => {
+    const id = row.discord_id
+    const list = reportsByUser.get(id) || []
+    const latest = reportByUser.get(id) || null
+    const activeThisWeek = currentWeekReportStatuses.get(id)
+    return {
+      ...row,
+      static: (latest as any)?.user_static || staticByUser.get(id) || null,
+      report: latest,
+      reports: list,
+      reports_count: list.length,
+      approved_count: list.filter((r) => r.status === 'approved').length,
+      rejected_count: list.filter((r) => r.status === 'rejected').length,
+      can_submit: currentWeekContracts.has(id) &&
+        !(activeThisWeek?.has('pending') || activeThisWeek?.has('approved')),
+    }
+  })
   const people = await enrichMany(c.env, rows, 'discord_id')
-  const approvedReports = (reports.results as any[]).filter((r) => r.status === 'approved')
+  const includedReports = [...reportsByUser.values()].flat()
+  const approvedReports = includedReports.filter((r) => r.status === 'approved')
   return c.json({
     week_start: weekStart,
     week_end: weekEnd,
+    scope: all ? 'all' : 'week',
     users: people,
     total_contracts: people.reduce((s, p: any) => s + (p.contracts_count || 0), 0),
     total_contracts_sum: people.reduce((s, p: any) => s + (p.contracts_sum || 0), 0),
     total_bonus: approvedReports.reduce((s, r) => s + Number(r.amount || 0), 0),
     approved_count: approvedReports.length,
+    rejected_count: includedReports.filter((r) => r.status === 'rejected').length,
+    pending_count: includedReports.filter((r) => r.status === 'pending').length,
   })
 })
 

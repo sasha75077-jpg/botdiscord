@@ -271,7 +271,7 @@ export const bonusApi = {
     api.get(`/guilds/${guildId}/bonus/preview`),
   submit: (guildId: string, data?: { week_start?: string; week_end?: string; recipient_discord_id?: string }) =>
     api.post(`/guilds/${guildId}/bonus`, data || {}),
-  overview: (guildId: string, params?: { week_start?: string; week_end?: string }) =>
+  overview: (guildId: string, params?: { week_start?: string; week_end?: string; all?: number }) =>
     api.get(`/guilds/${guildId}/bonus/overview`, { params }),
   approve: (guildId: string, id: number) =>
     api.put(`/guilds/${guildId}/bonus/${id}/approve`),
