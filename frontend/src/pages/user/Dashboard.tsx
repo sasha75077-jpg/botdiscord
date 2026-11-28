@@ -26,13 +26,17 @@ function formatLeft(ms: number): string {
   return days > 0 ? `${days} д ${pad(hours)} ч ${pad(mins)} мин` : `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
 }
 
-function WeekReminder({ week }: { week: any }) {
+function useNow(): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, []);
+  return now;
+}
 
+function WeekReminder({ week }: { week: any }) {
+  const now = useNow();
   const deadline = Number(week?.deadline_ms || 0);
   const left = deadline ? deadline - now : 0;
   const urgency = !deadline || left <= 0 ? 'closed' : left < 7 * HOUR ? 'red' : left < DAY ? 'orange' : 'green';
@@ -81,6 +85,71 @@ function WeekReminder({ week }: { week: any }) {
   );
 }
 
+function WeekStatusCard({ week, report }: { week: any; report: any | null }) {
+  const status = String(report?.status || '');
+  const now = useNow();
+
+  if (!status) return <WeekReminder week={week} />;
+
+  const tone = {
+    pending: 'border-yellow-400 bg-yellow-50 dark:bg-yellow-900/20 dark:border-yellow-800 text-yellow-900 dark:text-yellow-100',
+    approved: 'border-green-400 bg-green-50 dark:bg-green-900/20 dark:border-green-800 text-green-900 dark:text-green-100',
+    rejected: 'border-red-400 bg-red-50 dark:bg-red-900/20 dark:border-red-800 text-red-900 dark:text-red-100',
+  }[status] || 'border-gray-300 bg-gray-50 dark:bg-dark-800 text-gray-700 dark:text-gray-200';
+
+  const titles: Record<string, string> = {
+    pending: 'Премия подана — ожидает рассмотрения',
+    approved: 'Премия принята',
+    rejected: 'Премия отклонена — можно подать заново',
+  };
+  const icons: Record<string, any> = {
+    pending: Clock,
+    approved: CheckCircle,
+    rejected: XCircle,
+  };
+  const Icon = icons[status] || Banknote;
+  const left = Number(week?.deadline_ms || 0) ? Number(week.deadline_ms) - now : 0;
+
+  return (
+    <div className={`p-5 rounded-xl border-2 ${tone}`}>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="font-bold text-lg flex items-center gap-2">
+            <Icon size={22} className={status === 'rejected' && left > 0 ? 'animate-pulse' : ''} />
+            {titles[status] || 'Премия подана'}
+          </p>
+          <p className="text-sm mt-1">
+            Неделя {ruDate(week?.week_start)} — {ruDate(week?.week_end)}
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="text-xs uppercase tracking-wide opacity-70">Сумма премии</p>
+          <p className="text-3xl font-bold tabular-nums">
+            {new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(Number(report.amount || 0))}
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        {status === 'pending' ? (
+          <p className="text-sm">Осталось до конца недели: <span className="font-semibold tabular-nums">{formatLeft(left)}</span></p>
+        ) : status === 'rejected' ? (
+          <p className="text-sm">
+            {report.admin_notes ? `Причина: ${report.admin_notes}. ` : ''}
+            Повторная подача разрешена.
+          </p>
+        ) : (
+          <p className="text-sm">Премия по этой неделе засчитана.</p>
+        )}
+        <Link to="/reports" className="btn btn-primary text-sm flex items-center gap-2">
+          <CalendarDays size={16} />
+          {status === 'rejected' ? 'Подать заново' : 'Открыть премии'}
+        </Link>
+      </div>
+    </div>
+  );
+}
+
 export default function UserDashboard() {
   const { user } = useAuthStore();
   const guildId = user?.guild_id || '';
@@ -100,10 +169,16 @@ export default function UserDashboard() {
 
   const week = data?.bonus_week;
   const reports = asArray(myReports);
-  const weekReport = reports.find((r: any) =>
+  const weekReports = reports.filter((r: any) =>
     String(r.week_end || '') === String(week?.week_end || '')
-    && ['pending', 'approved'].includes(String(r.status))
   );
+  // Актуальная заявка за неделю: принятая/ожидающая важнее отклонённой,
+  // а из нескольких берём самую свежую. Отклонённая не блокирует повтор.
+  const priority: Record<string, number> = { pending: 0, approved: 0, rejected: 1 };
+  const weekReport = weekReports.slice().sort((a: any, b: any) => {
+    const d = (priority[String(a.status)] ?? 2) - (priority[String(b.status)] ?? 2);
+    return d || String(b.created_at || '').localeCompare(String(a.created_at || ''));
+  })[0] || null;
 
   const my = data?.my_contracts || { total: 0, approved: 0, pending: 0, rejected: 0 };
   const recent: any[] = data?.my_recent || [];
@@ -140,19 +215,7 @@ export default function UserDashboard() {
         <p className="text-gray-500">Загрузка...</p>
       ) : (
         <>
-          <WeekReminder week={week} />
-
-          {weekReport && (
-            <div className="card flex flex-wrap items-center justify-between gap-3">
-              <p className="font-medium flex items-center gap-2">
-                <CheckCircle size={18} className="text-green-600 dark:text-green-400" />
-                Отчёт за неделю {ruDate(week?.week_start)} — {ruDate(week?.week_end)} уже подан
-              </p>
-              <p className="text-sm text-gray-500">
-                {weekReport.status === 'approved' ? 'Принят' : 'Ожидает принятия'} · сумма {Number(weekReport.amount || 0)}
-              </p>
-            </div>
-          )}
+          <WeekStatusCard week={week} report={weekReport} />
 
           <div>
             <h2 className="text-lg font-bold mb-3">Сервер</h2>
