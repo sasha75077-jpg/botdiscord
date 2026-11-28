@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/authStore';
 import {
   authApi,
+  presenceApi,
   accessTokenExpiry,
   refreshAccessToken,
   forceLogout,
@@ -17,6 +18,7 @@ import OwnerDashboard from '@/pages/owner/Dashboard';
 import OwnerSettingsPage from '@/pages/owner/SettingsPage';
 import RolesPage from '@/pages/RolesPage';
 import ActionLogsPage from '@/pages/ActionLogsPage';
+import OnlineUsersPage from '@/pages/OnlineUsersPage';
 import ShowcasePage from '@/pages/ShowcasePage';
 import ShowcaseManagePage from '@/pages/owner/ShowcaseManagePage';
 import AdminDashboard from '@/pages/admin/Dashboard';
@@ -86,6 +88,23 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [isAuthenticated, accessToken, sessionReady]);
 
+  // Отмечаем сессию активной: по этому heartbeat'у админка показывает,
+  // кто сейчас в сети. Пинг раз в 45 сек + сразу при возврате на вкладку.
+  useEffect(() => {
+    if (!isAuthenticated || !sessionReady) return;
+    const guildId = user?.guild_id;
+    if (!guildId || user?.role === 'owner') return;
+    const ping = () => { presenceApi.ping(guildId).catch(() => {}); };
+    ping();
+    const timer = window.setInterval(ping, 45_000);
+    const onVisible = () => { if (document.visibilityState === 'visible') ping(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [isAuthenticated, sessionReady, user?.guild_id, user?.role]);
+
   // Не рендерим админку до подтверждения сессии: иначе компоненты успеют
   // послать запросы со старым guild_id из persist-стора → 403.
   if (isAuthenticated && !sessionReady) {
@@ -129,6 +148,7 @@ function App() {
           <Route path="/prices" element={<PricesPage />} />
           <Route path="/guilds/:guildId/roles" element={<RolesPage />} />
           <Route path="/guilds/:guildId/action-logs" element={<ActionLogsPage />} />
+          <Route path="/guilds/:guildId/online" element={<OnlineUsersPage />} />
           <Route path="/guilds/:guildId/ranks" element={<RanksPage />} />
           <Route path="/guilds" element={<div>Guilds Management</div>} />
           <Route path="/guilds/:guildId" element={<div>Guild Details</div>} />
@@ -151,6 +171,8 @@ function App() {
           <Route path="/roles" element={<RolesPage />} />
           <Route path="/action-logs" element={<ActionLogsPage />} />
           <Route path="/guilds/:guildId/action-logs" element={<ActionLogsPage />} />
+          <Route path="/online" element={<OnlineUsersPage />} />
+          <Route path="/guilds/:guildId/online" element={<OnlineUsersPage />} />
           <Route path="/contracts" element={<ContractsPage />} />
           <Route path="/contracts/new" element={<NewContractPage />} />
           <Route path="/contracts/:id" element={<ContractDetailPage />} />

@@ -157,12 +157,20 @@ export default function OwnerDashboard() {
                   </div>
                 </div>
               </Link>
-              <Link
-                to={`/guilds/${guild.guild_id}/action-logs`}
-                className="inline-block text-sm text-primary-600 dark:text-primary-400 hover:underline"
-              >
-                Журнал действий →
-              </Link>
+              <div className="flex gap-4">
+                <Link
+                  to={`/guilds/${guild.guild_id}/action-logs`}
+                  className="text-sm text-primary-600 dark:text-primary-400 hover:underline"
+                >
+                  Журнал действий →
+                </Link>
+                <Link
+                  to={`/guilds/${guild.guild_id}/online`}
+                  className="text-sm text-primary-600 dark:text-primary-400 hover:underline"
+                >
+                  В сети →
+                </Link>
+              </div>
               </div>
             ))}
           </div>

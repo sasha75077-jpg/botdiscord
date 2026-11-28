@@ -13,6 +13,7 @@ import { pricesRoutes } from './routes/prices'
 import { bonusRoutes } from './routes/bonus'
 import { panelsRoutes } from './routes/panels'
 import { ranksRoutes } from './routes/ranks'
+import { presenceRoutes } from './routes/presence'
 
 export interface Env {
   DB: D1Database
@@ -64,5 +65,6 @@ app.route('/prices', pricesRoutes)
 app.route('/guilds', bonusRoutes)
 app.route('/panels', panelsRoutes)
 app.route('/guilds', ranksRoutes)
+app.route('/guilds', presenceRoutes)
 
 export default app

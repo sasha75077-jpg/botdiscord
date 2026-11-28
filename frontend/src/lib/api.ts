@@ -145,6 +145,13 @@ export const authApi = {
   getCurrentUser: () => api.get('/auth/me'),
 };
 
+// Активные сессии панели (heartbeat раз в 45 сек)
+export const presenceApi = {
+  ping: (guildId: string) => api.post(`/guilds/${guildId}/presence/ping`, {}),
+  list: (guildId: string, limit = 200) =>
+    api.get(`/guilds/${guildId}/presence`, { params: { limit } }),
+};
+
 // Guilds API
 export const guildsApi = {
   list: () => api.get('/guilds'),
