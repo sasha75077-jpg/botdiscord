@@ -545,6 +545,22 @@ async def _execute_panel_task(bot, t):
         await _set("admin_hub_channel_id", str(channel.id), str(guild.id))
         await _set("admin_hub_message_id", str(msg.id), str(guild.id))
         return f"admin_hub posted {msg.jump_url}"
+    if t["panel_type"] == "family":
+        from cogs.applications import ApplicationsCog, ApplyPanelView
+        from services.public_panel_embed import build_family_panel_embed
+        cog = bot.get_cog("ApplicationsCog")
+        if cog is None:
+            raise RuntimeError("ApplicationsCog not loaded")
+        embed = await build_family_panel_embed(
+            guild, t.get("title"), t.get("description"), t.get("image_url"))
+        msg = await channel.send(embed=embed, view=ApplyPanelView(cog))
+        try:
+            await msg.pin()
+        except Exception:
+            pass
+        await _set("family_panel_channel_id", str(channel.id), str(guild.id))
+        await _set("family_panel_message_id", str(msg.id), str(guild.id))
+        return f"family posted {msg.jump_url}"
     else:
         from services.public_panel_embed import build_public_panel_embed
         from views.public_profile_panel import PublicProfilePanelView

@@ -306,8 +306,14 @@ export const bonusApi = {
 
 // Panels API (постинг панелей в Discord с сайта)
 export const panelsApi = {
-  enqueue: (data: { guild_id: string; panel_type: string; channel_id: string }) =>
-    api.post('/panels/tasks', data),
+  enqueue: (data: {
+    guild_id: string;
+    panel_type: string;
+    channel_id: string;
+    title?: string;
+    description?: string;
+    image_url?: string;
+  }) => api.post('/panels/tasks', data),
   tasks: (guildId?: string) =>
     api.get('/panels/tasks', { params: guildId ? { guild_id: guildId } : {} }),
 };

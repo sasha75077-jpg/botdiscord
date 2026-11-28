@@ -19,8 +19,11 @@ function isBot(c: any, env: Env): boolean {
 // POST /panels/tasks - поставить постинг панели (admin/owner)
 panels.post('/tasks', async (c) => {
   if (!(await isAdmin(c, c.env))) return c.json({ error: 'Forbidden' }, 403)
-  const body = await c.req.json<{ guild_id?: string; panel_type?: string; channel_id?: string }>()
-  if (!body.guild_id || !['admin_hub', 'profile'].includes(body.panel_type || '') || !body.channel_id) {
+  const body = await c.req.json<{
+    guild_id?: string; panel_type?: string; channel_id?: string;
+    title?: string; description?: string; image_url?: string;
+  }>()
+  if (!body.guild_id || !['admin_hub', 'profile', 'family'].includes(body.panel_type || '') || !body.channel_id) {
     return c.json({ error: 'Нужно guild_id, panel_type, channel_id' }, 400)
   }
   const header = c.req.header('Authorization') || ''
@@ -28,9 +31,25 @@ panels.post('/tasks', async (c) => {
   if (payload?.role !== 'owner' && payload?.guild_id !== body.guild_id) {
     return c.json({ error: 'Forbidden' }, 403)
   }
+
+  // Картинка в Discord embed — только по публичной http(s)-ссылке.
+  const rawImage = (body.image_url || '').trim()
+  let imageUrl: string | null = null
+  if (rawImage) {
+    if (!/^https?:\/\//i.test(rawImage) || rawImage.length > 500) {
+      return c.json({ error: 'Картинка: нужна ссылка http(s) длиной до 500 символов' }, 400)
+    }
+    imageUrl = rawImage
+  }
+
   const res = await c.env.DB.prepare(
-    'INSERT INTO panel_tasks (guild_id, panel_type, channel_id, created_by) VALUES (?, ?, ?, ?)'
+    `INSERT INTO panel_tasks
+      (guild_id, panel_type, channel_id, title, description, image_url, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).bind(body.guild_id, body.panel_type, body.channel_id,
+    (body.title || '').trim().slice(0, 256) || null,
+    (body.description || '').trim().slice(0, 4000) || null,
+    imageUrl,
     payload?.discord_id || payload?.email || null).run()
   return c.json({ id: res.meta.last_row_id })
 })

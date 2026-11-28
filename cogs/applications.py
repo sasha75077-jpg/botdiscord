@@ -517,6 +517,27 @@ class ApplicationView(discord.ui.View):
         await interaction.response.send_modal(RejectReasonModal(self.cog, app_id))
 
 
+class ApplyPanelView(discord.ui.View):
+    """Кнопка «Заявка» на панели-приглашении в семью."""
+
+    def __init__(self, cog: "ApplicationsCog"):
+        super().__init__(timeout=None)
+        self.cog = cog
+
+    @discord.ui.button(
+        label="Заявка",
+        style=discord.ButtonStyle.success,
+        emoji="📝",
+        custom_id="family:apply",
+    )
+    async def apply_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.guild:
+            return await interaction.response.send_message("❌ Только на сервере.", ephemeral=True)
+        questions = await get_questions(str(interaction.guild.id))
+        await interaction.response.send_modal(
+            ApplicationModal(self.cog, interaction.guild.id, questions))
+
+
 class ApplicationsCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -543,6 +564,7 @@ class ApplicationsCog(commands.Cog):
         await self.ensure_tables()
 
         self.bot.add_view(ApplicationView(self, "placeholder"))
+        self.bot.add_view(ApplyPanelView(self))
 
         if not self.site_poll_loop.is_running():
             self.site_poll_loop.start()
