@@ -1,7 +1,8 @@
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { guildsApi, permissionsApi } from '@/lib/api';
+import { authApi, guildsApi, permissionsApi } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Server,
   Users,
@@ -13,9 +14,37 @@ import {
 import { Link } from 'react-router-dom';
 
 export default function AdminDashboard() {
-  const { user } = useAuthStore();
+  const { user, login } = useAuthStore();
   const { guildId: paramGuildId } = useParams<{ guildId: string }>();
-  const guildId = paramGuildId ?? user?.guild_id;
+  const navigate = useNavigate();
+
+  // Гильдия берётся из JWT (user.guild_id) — источник истины.
+  //
+  // Раньше здесь стояло `paramGuildId ?? user.guild_id`, и глубокая ссылка
+  // /guilds/<чужой-сервер> уводила в 403: GET /dashboard требует
+  // payload.guild_id === guildId, а refresh выдаёт токен с тем же guild_id,
+  // так что повторная авторизация не помогала и панель оставалась пустой.
+  const guildId = user?.guild_id;
+
+  // Если в URL указан другой сервер — переключаем на него сессию.
+  useEffect(() => {
+    if (!paramGuildId || !user?.guild_id || paramGuildId === user.guild_id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await authApi.switchGuild(paramGuildId);
+        localStorage.setItem('access_token', data.access_token);
+        localStorage.setItem('refresh_token', data.refresh_token);
+        const me = await authApi.getCurrentUser();
+        if (!cancelled) login(data.access_token, data.refresh_token, me.data);
+      } catch {
+        // Нет доступа к серверу из ссылки — уходим на свою главную.
+        if (!cancelled) navigate('/', { replace: true });
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paramGuildId, user?.guild_id]);
 
   // Получить информацию о сервере
   const { data: guild, isLoading: guildLoading } = useQuery({
