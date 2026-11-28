@@ -337,8 +337,12 @@ async def fetch_all(query: str, params: tuple = ()):
         await db.close()
 
 
-async def insert_contract_if_new(row: dict):
-    """Вставить контракт если его еще нет (для импорта из Google Sheets)"""
+async def insert_contract_if_new(row: dict, sync: bool = True):
+    """Вставить контракт если его еще нет (для импорта из Google Sheets).
+
+    sync=False нужен бота-команде: она сама пошлет синк после публикации
+    скриншотов в Discord, чтобы в панель ушли постоянные CDN-ссылки.
+    """
     guild_id = row.get("guild_id")
     if not guild_id:
         print("⚠️  guild_id не указан в контракте, пропускаем")
@@ -439,6 +443,8 @@ async def insert_contract_if_new(row: dict):
         ))
 
     # Синхронизация с облачной панелью (не роняет бота при ошибке сети)
+    if not sync:
+        return
     try:
         from services.api_sync import queue_contract_sync
         cur = await fetch_one(
