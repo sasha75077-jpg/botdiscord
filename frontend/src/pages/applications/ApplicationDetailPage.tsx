@@ -98,8 +98,9 @@ export default function ApplicationDetailPage() {
     Object.assign(answers, JSON.parse(app.answers || '{}'));
   } catch { /* ignore */ }
 
-  const canWrite =
-    app.claimed_by === user?.discord_id || isAdmin;
+  const isTaker = app.claimed_by === user?.discord_id;
+  const canWrite = isTaker || isOwner;
+  const canDecide = isAdmin && !!app.claimed_by && (isTaker || isOwner);
   const messages: any[] = asArray(chat?.messages);
 
   return (
@@ -137,12 +138,12 @@ export default function ApplicationDetailPage() {
                 <Hand size={18} /> Взять
               </button>
             )}
-            {isStaff && app.claimed_by && app.claimed_by !== user?.discord_id && (
+            {isOwner && app.claimed_by && app.claimed_by !== user?.discord_id && (
               <button onClick={() => claim.mutate()} disabled={claim.isPending} className="btn btn-secondary flex items-center gap-2 text-sm">
-                <Hand size={16} /> Перехватить
+                <Hand size={16} /> Перехватить (овнер)
               </button>
             )}
-            {isAdmin && app.claimed_by && (
+            {canDecide && (
               <>
                 <input
                   value={reason}
@@ -203,7 +204,7 @@ export default function ApplicationDetailPage() {
             </button>
           </div>
         ) : (
-          <p className="text-sm text-gray-500">Писать может только взявший заявку (или админ).</p>
+          <p className="text-sm text-gray-500">Писать может только взявший заявку (или владелец).</p>
         )}
       </div>
     </div>

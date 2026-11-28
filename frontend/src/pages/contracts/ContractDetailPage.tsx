@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { contractsApi } from '@/lib/api';
+import { contractScreenshots } from '@/lib/contracts';
 import { useAuthStore } from '@/store/authStore';
 import { ArrowLeft, CheckCircle, XCircle, Hand, Trash2 } from 'lucide-react';
 
@@ -22,6 +23,12 @@ export default function ContractDetailPage() {
     queryKey: ['contract', guildId, contractId],
     queryFn: async () => (await contractsApi.get(guildId, contractId)).data,
     enabled: !!guildId && !!contractId,
+  });
+
+  const { data: claimAccess } = useQuery({
+    queryKey: ['contract-claim-access', guildId],
+    queryFn: async () => (await contractsApi.claimAccess(guildId)).data,
+    enabled: !!guildId,
   });
 
   const invalidate = () => {
@@ -53,6 +60,12 @@ export default function ContractDetailPage() {
   try {
     Object.assign(details, JSON.parse(ct.details || '{}'));
   } catch { /* ignore */ }
+
+  const screenshots = contractScreenshots(ct);
+  const isTaker = !!ct.claimed_by && ct.claimed_by === user?.discord_id;
+  const canTake = isStaff && claimAccess?.allowed !== false;
+  const canDecide = isAdmin && ct.status === 'pending' && !!ct.claimed_by && (isTaker || isOwner);
+  const canRetake = isOwner && ct.status === 'pending' && !!ct.claimed_by && !isTaker;
 
   return (
     <div className="space-y-6">
@@ -96,21 +109,41 @@ export default function ContractDetailPage() {
           {ct.admin_notes ? <p><span className="text-gray-500">Заметка:</span> {ct.admin_notes}</p> : null}
         </div>
 
-        {Object.keys(details).length > 0 && (
+        {Object.entries(details).filter(([k]) => !['attachments', 'upload', 'images'].includes(k)).length > 0 && (
           <div className="space-y-2 mb-4">
-            {Object.entries(details).map(([k, v]) => (
-              <div key={k} className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg text-sm">
-                <span className="text-gray-500">{k}: </span>
-                <span>{Array.isArray(v) ? v.join(', ') : String(v)}</span>
-              </div>
-            ))}
+            {Object.entries(details)
+              .filter(([k]) => !['attachments', 'upload', 'images'].includes(k))
+              .map(([k, v]) => (
+                <div key={k} className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg text-sm">
+                  <span className="text-gray-500">{k}: </span>
+                  <span>{Array.isArray(v) ? v.join(', ') : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)}</span>
+                </div>
+              ))}
           </div>
         )}
 
-        {isStaff && ct.status === 'pending' && (
+        {screenshots.length > 0 && (
+          <div className="mb-4">
+            <p className="text-sm font-medium mb-2">📎 Скриншоты ({screenshots.length})</p>
+            <div className="flex flex-wrap gap-3">
+              {screenshots.map((url, i) => (
+                <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block">
+                  <img
+                    src={url}
+                    alt={`Скриншот ${i + 1}`}
+                    className="h-32 w-32 object-cover rounded-lg border border-gray-300 dark:border-dark-600 hover:opacity-80"
+                  />
+                  <span className="block text-xs text-gray-500 mt-1">Скриншот {i + 1}</span>
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {ct.status === 'pending' && (canTake && !ct.claimed_by || canRetake) && (
           <div className="mt-4">
             <button onClick={() => claim.mutate()} disabled={claim.isPending} className="btn btn-primary flex items-center gap-2">
-              <Hand size={18} /> {ct.claimed_by ? 'Перехватить' : 'Взять'}
+              <Hand size={18} /> {ct.claimed_by ? 'Перехватить (овнер)' : 'Взять'}
             </button>
             {ct.claimed_by && (
               <span className="ml-3 text-sm text-gray-500">
@@ -119,8 +152,13 @@ export default function ContractDetailPage() {
             )}
           </div>
         )}
+        {ct.status === 'pending' && !canTake && !canRetake && !isTaker && (
+          <p className="mt-4 text-sm text-gray-500">
+            Брать контракты может только роль, выбранная на странице «Роли».
+          </p>
+        )}
 
-        {isAdmin && ct.status === 'pending' && ct.claimed_by && (
+        {canDecide && (
           <div className="flex flex-wrap gap-2 mt-4">
             <input
               value={notes}

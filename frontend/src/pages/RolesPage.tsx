@@ -67,6 +67,7 @@ export default function RolesPage() {
 
   const [adminIds, setAdminIds] = useState<string[]>([]);
   const [recruitIds, setRecruitIds] = useState<string[]>([]);
+  const [contractClaimIds, setContractClaimIds] = useState<string[]>([]);
   const [familyIds, setFamilyIds] = useState<string[]>([]);
   const [firstRankIds, setFirstRankIds] = useState<string[]>([]);
   const [callRole, setCallRole] = useState('');
@@ -104,6 +105,7 @@ export default function RolesPage() {
     const split = (v: any) => String(v || '').split(',').map((x: string) => x.trim()).filter(Boolean);
     setAdminIds(split(s.panel_admin_role_ids));
     setRecruitIds(split(s.panel_recruiter_role_ids));
+    setContractClaimIds(split(s.contracts_claim_role_ids));
     setFamilyIds(split(s.family_member_role_ids));
     setFirstRankIds(split(s.first_rank_role_ids));
     setCallRole(String(s.applications_temp_role_id || ''));
@@ -122,6 +124,7 @@ export default function RolesPage() {
       payload.first_rank_role_ids = firstRankIds.join(',');
       payload.applications_temp_role_id = callRole;
       payload.panel_recruiter_role_ids = recruitIds.join(',');
+      payload.contracts_claim_role_ids = contractClaimIds.join(',');
       await guildsApi.updateSettings(guildId!, payload);
     },
     onSuccess: () => {
@@ -204,6 +207,17 @@ export default function RolesPage() {
             roles={asArray(discordRoles)}
             selected={recruitIds}
             onToggle={(id) => toggle(recruitIds, setRecruitIds, id)}
+          />
+        </div>
+        <div className="card">
+          <h2 className="text-xl font-bold mb-1">Взятие контрактов</h2>
+          <p className="text-sm text-gray-500 mb-3">
+            Только участники с этими ролями смогут брать контракты (и решать по ним). Выбирается здесь — вручную такую роль выдать нельзя.
+          </p>
+          <RoleChecklist
+            roles={asArray(discordRoles)}
+            selected={contractClaimIds}
+            onToggle={(id) => toggle(contractClaimIds, setContractClaimIds, id)}
           />
         </div>
       </div>

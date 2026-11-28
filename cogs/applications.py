@@ -66,6 +66,17 @@ async def is_staff_member(member: discord.Member) -> bool:
     return (await panel_role_of(str(member.guild.id), str(member.id))) in ("admin", "recruiter", "owner")
 
 
+async def can_review_application(member: discord.Member, claimed_by) -> bool:
+    """Заявку рассматривает только взявший. Исключение — владелец сервера."""
+    if not claimed_by:
+        return True
+    if str(claimed_by) == str(member.id):
+        return True
+    if getattr(member.guild, "owner_id", None) == member.id:
+        return True
+    return (await panel_role_of(str(member.guild.id), str(member.id))) == "owner"
+
+
 async def find_guild_for_channel(bot, channel_id: int):
     for g in list(bot.guilds):
         try:
@@ -374,6 +385,13 @@ class ApplicationView(discord.ui.View):
         if not app_id:
             return await interaction.response.send_message("❌ Не удалось найти заявку.", ephemeral=True)
 
+        _row = await fetch_one("SELECT claimed_by FROM applications WHERE id=?", (app_id,))
+        if not await can_review_application(interaction.user, (_row or {}).get("claimed_by")):
+            return await interaction.response.send_message(
+                "❌ Эту заявку может принять/отклонить только тот, кто её взял (или владелец сервера).",
+                ephemeral=True,
+            )
+
         await interaction.response.defer(ephemeral=True)
         m = await interaction.followup.send("⏳ Обрабатываю...", ephemeral=True, wait=True)
         ok, msg = await self.cog.decide(app_id, interaction, accepted=True, reason=None)
@@ -390,6 +408,13 @@ class ApplicationView(discord.ui.View):
         app_id = self._resolve_app_id(interaction)
         if not app_id:
             return await interaction.response.send_message("❌ Не удалось найти заявку.", ephemeral=True)
+
+        _row = await fetch_one("SELECT claimed_by FROM applications WHERE id=?", (app_id,))
+        if not await can_review_application(interaction.user, (_row or {}).get("claimed_by")):
+            return await interaction.response.send_message(
+                "❌ Эту заявку может принять/отклонить только тот, кто её взял (или владелец сервера).",
+                ephemeral=True,
+            )
 
         await interaction.response.send_modal(RejectReasonModal(self.cog, app_id))
 
@@ -621,8 +646,9 @@ class ApplicationsCog(commands.Cog):
         if row["status"] in ("ACCEPTED", "REJECTED"):
             return False, "❌ Заявка уже закрыта."
 
-        # Перехват разрешен: взять чужую может любой стафф
-        took_over = bool(row.get("claimed_by")) and str(row.get("claimed_by")) != str(interaction.user.id)
+        # Чужую заявку может перехватить только владелец сервера.
+        if row.get("claimed_by") and not await can_review_application(interaction.user, row.get("claimed_by")):
+            return False, f"❌ Эту заявку уже взял <@{row['claimed_by']}>. Перехват — только у владельца сервера."
 
         guild = interaction.guild
         recruiter: discord.Member = interaction.user  # type: ignore
@@ -715,8 +741,8 @@ class ApplicationsCog(commands.Cog):
         if row["status"] in ("ACCEPTED", "REJECTED"):
             return False, "❌ Уже закрыта."
 
-        if row.get("claimed_by") and int(row["claimed_by"]) != interaction.user.id and not is_admin(interaction.user):
-            return False, f"❌ Эту заявку рассматривает <@{row['claimed_by']}>. Только он (или админ Discord) может принять/отклонить."
+        if not await can_review_application(interaction.user, row.get("claimed_by")):
+            return False, f"❌ Эту заявку рассматривает <@{row['claimed_by']}>. Только он (или владелец сервера) может принять/отклонить."
 
         guild = interaction.guild
         cand_id = int(row["discord_user_id"])
@@ -1140,14 +1166,8 @@ class ApplicationsCog(commands.Cog):
                 return
 
             claimed_by = row.get("claimed_by")
-            # Писать может только взявший + админы (Discord-админ или панельный admin/owner)
-            prole = await panel_role_of(str(message.guild.id), str(author.id))
-            allowed = (
-                is_admin(author)
-                or prole in ("admin", "owner")
-                or (claimed_by and int(claimed_by) == author.id)
-            )
-            if not allowed:
+            # Писать в чат заявки может только взявший (или владелец сервера).
+            if not await can_review_application(author, claimed_by):
                 try:
                     await message.delete()
                 except Exception:

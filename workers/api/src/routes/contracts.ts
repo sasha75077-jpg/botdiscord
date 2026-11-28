@@ -45,6 +45,38 @@ async function withTaker(env: Env, row: any) {
   return { ...row, claimed_by_username: row.claimed_by ? (names[row.claimed_by] || null) : null }
 }
 
+// Роль, которой разрешено брать контракты, выбирается ТОЛЬКО на странице «Роли».
+const CLAIM_ROLE_KEY = 'contracts_claim_role_ids'
+
+async function claimRoleIds(env: Env, guildId: string): Promise<string[]> {
+  const row = await env.DB.prepare(
+    'SELECT setting_value FROM guild_settings WHERE guild_id = ? AND setting_key = ?'
+  ).bind(guildId, CLAIM_ROLE_KEY).first<{ setting_value: string }>()
+  return (row?.setting_value || '').split(',').map((s) => s.trim()).filter(Boolean)
+}
+
+async function memberHasAnyRole(env: Env, guildId: string, discordId: string | undefined, ids: string[]): Promise<boolean> {
+  if (!ids.length || !discordId || !env.DISCORD_BOT_TOKEN) return false
+  try {
+    const r = await fetch(`${env.DISCORD_API_ENDPOINT}/guilds/${guildId}/members/${discordId}`, {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+    })
+    if (!r.ok) return false
+    const m = await r.json<{ roles?: string[] }>()
+    return (m.roles || []).some((role) => ids.includes(role))
+  } catch {
+    return false
+  }
+}
+
+async function canClaimContracts(env: Env, who: { role: string; guild_id?: string | null; discord_id?: string }, guildId: string): Promise<boolean> {
+  if (who.role === 'owner' || who.role === 'bot') return true
+  if (who.guild_id !== guildId) return false
+  const ids = await claimRoleIds(env, guildId)
+  if (!ids.length) return ['admin', 'recruiter'].includes(who.role)
+  return await memberHasAnyRole(env, guildId, who.discord_id, ids)
+}
+
 // GET /guilds/:guildId/contracts/
 contracts.get('/:guildId/contracts/', async (c) => {
   const guildId = c.req.param('guildId')
@@ -266,6 +298,7 @@ contracts.post('/:guildId/contracts/sync', async (c) => {
     ts: string; discord_id: string; contract_type: string;
     price?: number; nickname?: string; discord_username?: string; status?: string;
     static?: string; claimed_by?: string | null; claimed_at?: string | null;
+    attachments?: string[] | string;
   }>()
 
   if (!body.ts || !body.discord_id || !body.contract_type) {
@@ -275,6 +308,12 @@ contracts.post('/:guildId/contracts/sync', async (c) => {
   const st = (body.status || 'PENDING').toUpperCase()
   const status = st === 'APPROVED' ? 'approved' : st === 'REJECTED' ? 'rejected' : 'pending'
   const nick = body.nickname || body.discord_id
+  // Скрины из Discord: в базу панели едут только CDN-ссылки.
+  const attachments = Array.isArray(body.attachments)
+    ? body.attachments.filter((u): u is string => typeof u === 'string' && !!u.trim())
+    : typeof body.attachments === 'string'
+      ? body.attachments.split(/[\n,]/).map((u) => u.trim()).filter(Boolean)
+      : []
 
   await c.env.DB.prepare(
     `INSERT INTO users (discord_id, guild_id, discord_username, static) VALUES (?, ?, ?, ?)
@@ -289,20 +328,56 @@ contracts.post('/:guildId/contracts/sync', async (c) => {
   ).bind(guildId, body.ts, body.discord_id, body.contract_type).first<{ id: number }>()
 
   if (existing) {
+    const hasAtt = attachments.length ? 1 : 0
     await c.env.DB.prepare(
       `UPDATE contracts SET price = ?, nickname = ?, status = ?,
+        details = CASE WHEN ? = 1 THEN ? ELSE details END,
+        screenshot_url = CASE WHEN ? = 1 THEN ? ELSE screenshot_url END,
         claimed_by = COALESCE(?, claimed_by), claimed_at = COALESCE(?, claimed_at),
         updated_at = CURRENT_TIMESTAMP WHERE id = ?`
     ).bind(body.price ?? 0, nick, status,
+      hasAtt, JSON.stringify({ attachments }),
+      hasAtt, attachments[0] || null,
       body.claimed_by || null, body.claimed_at || null, existing.id).run()
     return c.json({ id: existing.id, updated: true })
   }
 
   const res = await c.env.DB.prepare(
-    'INSERT INTO contracts (guild_id, discord_id, discord_username, contract_type, nickname, price, status, created_at, claimed_by, claimed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO contracts (guild_id, discord_id, discord_username, contract_type, nickname, price, status, created_at, claimed_by, claimed_at, details, screenshot_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).bind(guildId, body.discord_id, body.discord_username || null, body.contract_type, nick, body.price ?? 0, status, body.ts,
-    body.claimed_by || null, body.claimed_at || null).run()
+    body.claimed_by || null, body.claimed_at || null,
+    attachments.length ? JSON.stringify({ attachments }) : null,
+    attachments[0] || null).run()
   return c.json({ id: res.meta.last_row_id, created: true })
+})
+
+// GET /guilds/:guildId/contracts/claim-access — может ли текущий юзер брать контракты
+// (frontend скрывает кнопку; API всё равно проверяет право при самом claim).
+contracts.get('/:guildId/contracts/claim-access', async (c) => {
+  const guildId = c.req.param('guildId')
+  const who = await caller(c, c.env)
+  if (!who) return c.json({ error: 'Forbidden' }, 403)
+  if (who.role !== 'owner' && who.role !== 'bot' && who.guild_id !== guildId) {
+    return c.json({ error: 'Forbidden' }, 403)
+  }
+  const ids = await claimRoleIds(c.env, guildId)
+  let roles: Array<{ id: string; name: string }> = []
+  if (ids.length && c.env.DISCORD_BOT_TOKEN) {
+    try {
+      const r = await fetch(`${c.env.DISCORD_API_ENDPOINT}/guilds/${guildId}/roles`, {
+        headers: { Authorization: `Bot ${c.env.DISCORD_BOT_TOKEN}` },
+      })
+      if (r.ok) {
+        const all = await r.json<Array<{ id: string; name: string }>>()
+        roles = all.filter((role) => ids.includes(role.id)).map((role) => ({ id: role.id, name: role.name }))
+      }
+    } catch { /* покажем ID */ }
+  }
+  return c.json({
+    allowed: await canClaimContracts(c.env, who, guildId),
+    role_ids: ids,
+    roles: roles.length ? roles : ids.map((id) => ({ id, name: id })),
+  })
 })
 
 // GET /guilds/:guildId/contracts/stats (must be before :contractId route)
@@ -356,11 +431,8 @@ contracts.post('/:guildId/contracts/:contractId/claim', async (c) => {
   const contractId = c.req.param('contractId')
   const who = await caller(c, c.env)
   if (!who || !who.discord_id) return c.json({ error: 'Forbidden' }, 403)
-  if (who.role !== 'owner' && !['admin', 'recruiter'].includes(who.role)) {
-    return c.json({ error: 'Forbidden' }, 403)
-  }
-  if (who.role !== 'owner' && who.guild_id !== guildId) {
-    return c.json({ error: 'Forbidden' }, 403)
+  if (!(await canClaimContracts(c.env, who, guildId))) {
+    return c.json({ error: 'Брать контракты может только роль из настроек «Роли»' }, 403)
   }
 
   const row: any = await c.env.DB.prepare(
@@ -368,6 +440,9 @@ contracts.post('/:guildId/contracts/:contractId/claim', async (c) => {
   ).bind(contractId, guildId).first()
   if (!row) return c.json({ error: 'Contract not found' }, 404)
   if (row.status !== 'pending') return c.json({ error: 'Контракт уже обработан' }, 409)
+  if (row.claimed_by && row.claimed_by !== who.discord_id && who.role !== 'owner' && who.role !== 'bot') {
+    return c.json({ error: 'Этот контракт уже взял другой. Перехват — только у владельца' }, 409)
+  }
 
   await c.env.DB.prepare(
     'UPDATE contracts SET claimed_by = ?, claimed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
@@ -394,6 +469,10 @@ contracts.put('/:guildId/contracts/:contractId', async (c) => {
     if (!row) return c.json({ error: 'Contract not found' }, 404)
     if (!row.claimed_by) {
       return c.json({ error: 'Сначала возьми контракт' }, 409)
+    }
+    // Решение принимает только взявший; владелец (и бот-синк) могут переопределить.
+    if (row.claimed_by !== who?.discord_id && who?.role !== 'owner' && who?.role !== 'bot') {
+      return c.json({ error: 'Контракт может решить только тот, кто его взял (или владелец)' }, 403)
     }
   }
 

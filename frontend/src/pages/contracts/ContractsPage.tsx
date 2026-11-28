@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { contractsApi } from '@/lib/api';
+import { contractScreenshots } from '@/lib/contracts';
 import { useAuthStore } from '@/store/authStore';
 import { FileText, Plus, X } from 'lucide-react';
 
@@ -85,6 +86,13 @@ export default function ContractsPage() {
                     </p>
                   )}
                 </div>
+                {contractScreenshots(ct)[0] && (
+                  <img
+                    src={contractScreenshots(ct)[0]}
+                    alt="Скриншот контракта"
+                    className="h-14 w-14 object-cover rounded-lg border border-gray-300 dark:border-dark-600 flex-shrink-0"
+                  />
+                )}
                 <span
                   className={`px-3 py-1 rounded-full text-xs font-medium flex-shrink-0 ${
                     ct.status === 'approved'

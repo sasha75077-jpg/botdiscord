@@ -192,6 +192,8 @@ export const contractsApi = {
     api.get(`/guilds/${guildId}/contracts/${contractId}`),
   claim: (guildId: string, contractId: number) =>
     api.post(`/guilds/${guildId}/contracts/${contractId}/claim`),
+  claimAccess: (guildId: string) =>
+    api.get(`/guilds/${guildId}/contracts/claim-access`),
   update: (guildId: string, contractId: number, data: any) =>
     api.put(`/guilds/${guildId}/contracts/${contractId}`, data),
   delete: (guildId: string, contractId: number) =>

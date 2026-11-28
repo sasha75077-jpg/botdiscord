@@ -223,7 +223,11 @@ apps.post('/:guildId/applications/:id/claim', async (c) => {
   if (!row) return c.json({ error: 'Not found' }, 404)
   if (row.status !== 'pending') return c.json({ error: 'Заявка уже закрыта' }, 409)
 
-  // Взять можно и чужую (перехват), запрет только на закрытые
+  // Чужую заявку может перехватить только владелец.
+  if (row.claimed_by && row.claimed_by !== u.discord_id && role !== 'owner') {
+    return c.json({ error: 'Эту заявку уже взял другой человек. Перехват — только у владельца' }, 409)
+  }
+
   await c.env.DB.prepare(
     'UPDATE applications SET claimed_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
   ).bind(u.discord_id, id).run()
@@ -248,6 +252,10 @@ apps.post('/:guildId/applications/:id/decide', async (c) => {
   if (row.status !== 'pending') return c.json({ error: 'Заявка уже закрыта' }, 409)
   if (!row.claimed_by) {
     return c.json({ error: 'Сначала возьми заявку' }, 409)
+  }
+  // Решение принимает только взявший; владелец может переопределить.
+  if (row.claimed_by !== u.discord_id && role !== 'owner') {
+    return c.json({ error: 'Эту заявку может решить только тот, кто её взял (или владелец)' }, 403)
   }
 
   await c.env.DB.prepare(
@@ -293,7 +301,7 @@ apps.post('/:guildId/applications/:id/messages', async (c) => {
 
   const role = roleOf(u)
   const isTaker = row.claimed_by === u.discord_id
-  const isPrivileged = RANK[role] >= RANK.admin && (role === 'owner' || u.guild_id === guildId)
+  const isPrivileged = role === 'owner'
   if (!isTaker && !isPrivileged) {
     return c.json({ error: 'Писать может только взявший заявку' }, 403)
   }

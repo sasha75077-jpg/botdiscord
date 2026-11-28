@@ -751,6 +751,20 @@ async def _poll_guild_contracts(bot, guild_id: str):
         await set_setting("contracts_poll_cursor", newest, guild_id)
 
 
+def _site_contract_attachments(r: dict) -> list:
+    det = r.get("details")
+    if isinstance(det, str):
+        try:
+            det = json.loads(det)
+        except Exception:
+            det = {}
+    raw = (det or {}).get("attachments") or []
+    urls = [str(u).strip() for u in raw if str(u).strip()]
+    if not urls and r.get("screenshot_url"):
+        urls = [str(r["screenshot_url"])]
+    return urls
+
+
 async def _mirror_site_contract(bot, guild_id: str, r: dict):
     site_id = r.get("id")
     if not site_id:
@@ -771,12 +785,13 @@ async def _mirror_site_contract(bot, guild_id: str, r: dict):
             pass
         await execute(
             """INSERT INTO contracts
-               (guild_id, ts, discord_id, contract_type, price, details, confirm_status, source_status, site_id, claimed_by, claimed_at, msk_date, msk_date_iso)
-               VALUES (?, ?, ?, ?, ?, ?, 'PENDING', 'SITE', ?, ?, ?, ?, ?)""",
+               (guild_id, ts, discord_id, contract_type, price, details, attachment_urls, confirm_status, source_status, site_id, claimed_by, claimed_at, msk_date, msk_date_iso)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 'SITE', ?, ?, ?, ?, ?)""",
             (guild_id, r.get("created_at"), str(r.get("discord_id")),
              str(r.get("contract_type")),
              float(r.get("price") or 0),
              json.dumps(details, ensure_ascii=False) if details else None,
+             "\n".join(_site_contract_attachments(r)) or None,
              site_id, r.get("claimed_by"), r.get("claimed_at"), day_msk, day_iso),
         )
         try:
@@ -788,6 +803,14 @@ async def _mirror_site_contract(bot, guild_id: str, r: dict):
             pass
         await _post_contract_review(bot, guild_id, r)
         return
+    # Подтянуть ссылки на скрины, если зеркало создано до появления этой доработки.
+    _atts = _site_contract_attachments(r)
+    if _atts and not (local.get("attachment_urls") or "").strip():
+        try:
+            await execute("UPDATE contracts SET attachment_urls = ? WHERE id = ?",
+                          ("\n".join(_atts), local["id"]))
+        except Exception as e:
+            print(f"[contracts-log] attachments warn: {e}")
     updates = []
     if (local.get("confirm_status") or "PENDING") == "PENDING" and want != "PENDING":
         updates.append(("confirm_status", want))

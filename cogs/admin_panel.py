@@ -3309,10 +3309,17 @@ async def show_contract_detail(interaction: discord.Interaction, contract_id: in
     elif ct == "тюнинг":
         embed.add_field(name="Скриншот", value=_clip(contract.get("tuning_has_screenshot") or "—", 1024), inline=False)
 
-    # 📎 Вложения (не рвём ссылки)
-    attachment_urls = (contract.get("attachment_urls") or "").strip()
-    if attachment_urls:
-        urls = [u.strip() for u in attachment_urls.split("\n") if u.strip()]
+    # 📎 Вложения (не рвём ссылки). Контракты с сайта хранят скрины в details.
+    urls = [u.strip() for u in str(contract.get("attachment_urls") or "").split("\n") if u.strip()]
+    if not urls:
+        _det = contract.get("details")
+        if isinstance(_det, str):
+            try:
+                _det = json.loads(_det)
+            except Exception:
+                _det = {}
+        urls = [str(u).strip() for u in ((_det or {}).get("attachments") or []) if str(u).strip()]
+    if urls:
         links = [f"[Скриншот {i+1}]({url})" for i, url in enumerate(urls)]
         parts = pack_lines(links, 1024)
 
@@ -3323,6 +3330,8 @@ async def show_contract_detail(interaction: discord.Interaction, contract_id: in
         for idx, part in enumerate(parts):
             name = "📎 Вложения" if idx == 0 else "📎 Вложения (продолжение)"
             embed.add_field(name=name, value=part, inline=False)
+        if urls[0].startswith(("https://", "http://")):
+            embed.set_image(url=urls[0])
 
     # 🔗 Сообщение Discord
     if contract.get("discord_message_id"):
@@ -3364,17 +3373,35 @@ class ContractActionView(View):
             return await interaction.response.send_message("❌ Не нашел контракт.", ephemeral=True)
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             return await interaction.response.send_message("❌ Только на сервере.", ephemeral=True)
-        try:
-            from cogs.applications import is_staff_member
-            if not await is_staff_member(interaction.user):
-                return await interaction.response.send_message("❌ Только стафф.", ephemeral=True)
-        except Exception:
-            pass
         row = await fetch_one("SELECT * FROM contracts WHERE id = ?", (rid,))
         if not row or row["confirm_status"] != "PENDING":
             return await interaction.response.send_message("❌ Контракт уже обработан.", ephemeral=True)
         if interaction.guild and row.get("guild_id") and str(row["guild_id"]) != str(interaction.guild.id):
             return await interaction.response.send_message("❌ Этот контракт с другого сервера.", ephemeral=True)
+        # Если в «Ролях» выбрана роль для взятия контрактов — пускаем только её.
+        # Пока роль не выбрана — старый порядок (стафф).
+        _claim_role = await get_setting(
+            "contracts_claim_role_ids", str(row.get("guild_id") or interaction.guild.id))
+        if str(_claim_role or "").strip():
+            if not await can_claim_contract(
+                interaction.user, interaction.guild, row.get("guild_id") or interaction.guild.id
+            ):
+                return await interaction.response.send_message(
+                    "❌ Брать контракты может только роль из настроек «Роли».", ephemeral=True)
+        else:
+            try:
+                from cogs.applications import is_staff_member
+                if not await is_staff_member(interaction.user):
+                    return await interaction.response.send_message("❌ Только стафф.", ephemeral=True)
+            except Exception:
+                pass
+        # Перехватывать чужой контракт может только владелец сервера.
+        if row.get("claimed_by") and not await can_review_contract(
+            interaction.user, interaction.guild, row.get("claimed_by"), row.get("guild_id")
+        ):
+            return await interaction.response.send_message(
+                f"❌ Контракт уже взял <@{row['claimed_by']}>. Перехват — только у владельца сервера.",
+                ephemeral=True)
         now = datetime.utcnow().isoformat()
         await execute(
             "UPDATE contracts SET claimed_by = ?, claimed_at = ?, nudged_at = NULL WHERE id = ?",
@@ -3387,6 +3414,7 @@ class ContractActionView(View):
                 row["discord_id"], row["contract_type"],
                 price=row.get("price", 0), status="PENDING",
                 claimed_by=str(interaction.user.id), claimed_at=now,
+                attachments=row.get("attachment_urls") or None,
             )
         except Exception as e:
             print(f"[api_sync] warn: {e}")
@@ -3416,6 +3444,13 @@ class ContractActionView(View):
         rid = self._resolve_id(interaction)
         if not rid:
             return await interaction.response.send_message("❌ Не нашел контракт.", ephemeral=True)
+        _row = await fetch_one("SELECT claimed_by, guild_id FROM contracts WHERE id = ?", (rid,))
+        if not await can_review_contract(
+            interaction.user, interaction.guild, (_row or {}).get("claimed_by"),
+            (_row or {}).get("guild_id"),
+        ):
+            return await interaction.response.send_message(
+                "❌ Контракт может принять только тот, кто его взял (или владелец сервера).", ephemeral=True)
         await approve_contract(interaction, rid)
 
     @discord.ui.button(label="❌ Отклонить", style=discord.ButtonStyle.danger, custom_id="reject_contract")
@@ -3423,6 +3458,13 @@ class ContractActionView(View):
         rid = self._resolve_id(interaction)
         if not rid:
             return await interaction.response.send_message("❌ Не нашел контракт.", ephemeral=True)
+        _row = await fetch_one("SELECT claimed_by, guild_id FROM contracts WHERE id = ?", (rid,))
+        if not await can_review_contract(
+            interaction.user, interaction.guild, (_row or {}).get("claimed_by"),
+            (_row or {}).get("guild_id"),
+        ):
+            return await interaction.response.send_message(
+                "❌ Контракт может отклонить только тот, кто его взял (или владелец сервера).", ephemeral=True)
         modal = RejectReasonModal(rid)
         await interaction.response.send_modal(modal)
 
@@ -3438,6 +3480,36 @@ async def _apply_claim_field(message, claimer_id, view=None):
     if view is not None:
         kwargs["view"] = view
     await message.edit(**kwargs)
+
+
+async def can_claim_contract(member, guild, guild_id=None) -> bool:
+    """Право брать контракты: роль из страницы «Роли» (или владелец сервера).
+
+    Пока роль не выбрана — поведение не меняем, пускает стафф как раньше.
+    """
+    raw = await get_setting("contracts_claim_role_ids", str(guild_id or guild.id)) or ""
+    allowed = {x.strip() for x in str(raw).split(",") if x.strip().isdigit()}
+    if not allowed:
+        return True
+    if getattr(guild, "owner_id", None) == member.id:
+        return True
+    have = {str(r.id) for r in (getattr(member, "roles", None) or [])}
+    return bool(have & allowed)
+
+
+async def can_review_contract(member, guild, claimed_by, guild_id=None) -> bool:
+    """Решение по контракту принимает только взявший (или владелец сервера)."""
+    if not claimed_by:
+        return True
+    if str(claimed_by) == str(member.id):
+        return True
+    if getattr(guild, "owner_id", None) == member.id:
+        return True
+    row = await fetch_one(
+        "SELECT role FROM permissions WHERE guild_id = ? AND discord_id = ?",
+        (str(guild_id or guild.id), str(member.id)),
+    )
+    return (row or {}).get("role") == "owner"
 
 
 async def mark_contract_claimed(client, channel_id, message_id, claimer_id, view=None):
@@ -3510,6 +3582,15 @@ async def approve_contract(interaction: discord.Interaction, contract_id: int):
         else:
             await interaction.response.send_message(msg, ephemeral=True)
         return
+    if not await can_review_contract(
+        interaction.user, interaction.guild, contract.get("claimed_by"), contract.get("guild_id")
+    ):
+        msg = "❌ Контракт может принять только тот, кто его взял (или владелец сервера)."
+        if interaction.response.is_done():
+            await interaction.followup.send(msg, ephemeral=True)
+        else:
+            await interaction.response.send_message(msg, ephemeral=True)
+        return
 
     discord_id = contract["discord_id"]
     contract_type = contract["contract_type"]
@@ -3547,6 +3628,7 @@ async def approve_contract(interaction: discord.Interaction, contract_id: int):
             contract.get("guild_id"), contract.get("ts"),
             discord_id, contract_type,
             price=contract.get("price", 0), status="APPROVED",
+            attachments=contract.get("attachment_urls") or None,
         )
     except Exception as e:
         print(f"[api_sync] warn: {e}")
@@ -3709,6 +3791,15 @@ class RejectReasonModal(Modal, title="Причина отклонения"):
             else:
                 await interaction.response.send_message("❌ Контракт уже обработан", ephemeral=True)
             return
+        if not await can_review_contract(
+            interaction.user, interaction.guild, contract.get("claimed_by"), contract.get("guild_id")
+        ):
+            msg = "❌ Контракт может отклонить только тот, кто его взял (или владелец сервера)."
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+            return
 
         admin_id = str(interaction.user.id)
         now = datetime.utcnow().isoformat()
@@ -3736,6 +3827,7 @@ class RejectReasonModal(Modal, title="Причина отклонения"):
                 contract.get("guild_id"), contract.get("ts"),
                 contract["discord_id"], contract["contract_type"],
                 price=contract.get("price", 0), status="REJECTED",
+                attachments=contract.get("attachment_urls") or None,
             )
         except Exception as e:
             print(f"[api_sync] warn: {e}")

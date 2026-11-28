@@ -153,10 +153,10 @@ sync.post('/:guildId/applications-messages/sync', async (c) => {
   ).bind(body.external_id, guildId).first()
   if (!app) return c.json({ error: 'Application not found' }, 404)
 
-  // Писать могут кандидат, взявший, админ/овнер
+  // Писать могут кандидат, взявший и владелец сервера
   const author = body.author_discord_id
   const privileged = await c.env.DB.prepare(
-    "SELECT role FROM permissions WHERE guild_id = ? AND discord_id = ? AND role IN ('admin', 'owner')"
+    "SELECT role FROM permissions WHERE guild_id = ? AND discord_id = ? AND role = 'owner'"
   ).bind(guildId, author).first()
   if (author !== app.discord_id && author !== app.claimed_by && !privileged) {
     return c.json({ error: 'Only taker or candidate may write' }, 403)

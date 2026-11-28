@@ -457,6 +457,7 @@ async def insert_contract_if_new(row: dict):
             price=((cur or {}).get("price") or row.get("price", 0)),
             status=((cur or {}).get("confirm_status") or "PENDING"),
             static=((usr or {}).get("static")),
+            attachments=row.get("attachment_urls") or None,
         )
     except Exception as e:
         print(f"[api_sync] warn: {e}")
