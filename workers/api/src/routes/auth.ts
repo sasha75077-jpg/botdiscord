@@ -273,8 +273,28 @@ auth.post('/refresh', async (c) => {
       '7d'
     )
   } else if (userType === 'discord') {
+    // Гильдия из токена могла исчезнуть (бот вышел/сервер удален). Старый
+    // токен продолжал бы стучаться в неё и давать 403/пустые данные — перед
+    // выпуском новых токенов проверяем, что сервер всё ещё активен, и при
+    // необходимости берем первый активный сервер с правами пользователя.
+    let guildId = payload.guild_id as string | null
+    if (guildId) {
+      const activeGuild = await c.env.DB.prepare(
+        'SELECT 1 FROM guilds WHERE guild_id = ? AND is_active = 1'
+      ).bind(guildId).first()
+      if (!activeGuild) {
+        const fallback = await c.env.DB.prepare(
+          `SELECT p.guild_id FROM permissions p
+           JOIN guilds g ON g.guild_id = p.guild_id
+           WHERE p.discord_id = ? AND g.is_active = 1
+           ORDER BY g.joined_at ASC LIMIT 1`
+        ).bind(payload.discord_id as string).first<{ guild_id: string }>()
+        guildId = fallback?.guild_id || null
+      }
+    }
+
     // Гость без сервера остается гостем
-    if (!payload.guild_id) {
+    if (!guildId) {
       accessToken = await createToken(
         { user_type: 'discord', discord_id: payload.discord_id, guild_id: null, role: 'stranger' },
         c.env.SECRET_KEY,
@@ -289,7 +309,7 @@ auth.post('/refresh', async (c) => {
       // Refresh role from DB
       const permission = await c.env.DB.prepare(
         'SELECT role FROM permissions WHERE discord_id = ? AND guild_id = ?'
-      ).bind(payload.discord_id as string, payload.guild_id as string)
+      ).bind(payload.discord_id as string, guildId)
         .first<{ role: string }>()
 
       const role = permission?.role || 'user'
@@ -298,7 +318,7 @@ auth.post('/refresh', async (c) => {
         {
           user_type: 'discord',
           discord_id: payload.discord_id,
-          guild_id: payload.guild_id,
+          guild_id: guildId,
           role,
         },
         c.env.SECRET_KEY,
@@ -308,7 +328,7 @@ auth.post('/refresh', async (c) => {
         {
           user_type: 'discord',
           discord_id: payload.discord_id,
-          guild_id: payload.guild_id,
+          guild_id: guildId,
           role,
         },
         c.env.SECRET_KEY,
