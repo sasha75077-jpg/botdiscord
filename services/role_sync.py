@@ -796,6 +796,15 @@ async def _mirror_site_contract(bot, guild_id: str, r: dict):
             "UPDATE contracts SET claimed_by = ?, claimed_at = ?, nudged_at = NULL WHERE id = ?",
             (r.get("claimed_by"), r.get("claimed_at"), local["id"]),
         )
+        # Взяли с сайта — показать это на зеркале в Discord (иначе кнопка
+        # «Взять» сработала, но всем видно только старую карточку).
+        try:
+            from cogs.admin_panel import ContractActionView, mark_contract_claimed
+            await mark_contract_claimed(
+                bot, local.get("channel_id"), local.get("discord_message_id"),
+                r.get("claimed_by"), view=ContractActionView(int(local["id"])))
+        except Exception as e:
+            print(f"[contracts-log] claim mark warn: {e}")
     if updates:
         await execute(
             "UPDATE contracts SET confirm_status = ? WHERE id = ?",

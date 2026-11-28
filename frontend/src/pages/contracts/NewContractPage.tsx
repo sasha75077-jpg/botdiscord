@@ -1,7 +1,6 @@
 import { useAuthStore } from '@/store/authStore';
 import ContractForm from '@/components/ContractForm';
-import { FileText, ArrowLeft } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { FileText } from 'lucide-react';
 import { href } from '@/lib/nav';
 
 export default function NewContractPage() {
@@ -13,13 +12,6 @@ export default function NewContractPage() {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <Link
-          to="/contracts"
-          className="btn btn-secondary flex items-center gap-2"
-        >
-          <ArrowLeft size={20} />
-          Назад
-        </Link>
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 bg-primary-100 dark:bg-primary-900/30 rounded-lg flex items-center justify-center">
             <FileText className="text-primary-600 dark:text-primary-400" size={24} />

@@ -3142,9 +3142,11 @@ async def show_pending_contracts(interaction: discord.Interaction, page: int = 0
             elif contract_type == "тюнинг":
                 details_preview = "Скриншот: " + ("YES" if contract["tuning_has_screenshot"] else "—")
 
+            claimed = contract.get("claimed_by")
+            claim_line = f"Взял: <@{claimed}>\n" if claimed else ""
             embed.add_field(
                 name=f"{i}. {contract_type.title()} | {date}",
-                value=f"Пользователь: {user_mention}\n{details_preview}\nID: `{contract['id']}`",
+                value=f"Пользователь: {user_mention}\n{claim_line}{details_preview}\nID: `{contract['id']}`",
                 inline=False
             )
 
@@ -3256,6 +3258,12 @@ async def show_contract_detail(interaction: discord.Interaction, contract_id: in
 
     embed.add_field(name="Тип", value=_clip(contract.get("contract_type") or "—", 1024), inline=True)
     embed.add_field(name="Пользователь", value=user_mention, inline=True)
+    if contract.get("claimed_by"):
+        embed.add_field(
+            name="Взял",
+            value=f"<@{contract['claimed_by']}> (`{contract['claimed_by']}`)",
+            inline=True,
+        )
 
     date_val = contract.get("msk_date") or (contract.get("ts") or "")[:10] or "—"
     embed.add_field(name="Дата (МСК)", value=_clip(date_val, 1024), inline=True)
@@ -3382,6 +3390,21 @@ class ContractActionView(View):
             )
         except Exception as e:
             print(f"[api_sync] warn: {e}")
+        # Эфемерный ответ видит только нажавший — помечаем и публичную карточку,
+        # чтобы было видно всем (и с сайта, и из Discord).
+        try:
+            await _apply_claim_field(
+                interaction.message, str(interaction.user.id),
+                view=ContractActionView(rid, return_page=self.return_page))
+        except Exception as e:
+            print(f"[contract-claim] warn detail: {e}")
+        try:
+            if row.get("site_id"):
+                await mark_contract_claimed(
+                    interaction.client, row.get("channel_id"), row.get("discord_message_id"),
+                    str(interaction.user.id), view=ContractActionView(rid))
+        except Exception as e:
+            print(f"[contract-claim] warn mirror: {e}")
         try:
             await interaction.response.send_message(
                 f"✅ Взял контракт #{rid}. Не забудь вынести решение.", ephemeral=True)
@@ -3403,9 +3426,35 @@ class ContractActionView(View):
         modal = RejectReasonModal(rid)
         await interaction.response.send_modal(modal)
 
-    @discord.ui.button(label="⬅️ Назад", style=discord.ButtonStyle.secondary, custom_id="back_to_list")
-    async def back_to_list(self, interaction: discord.Interaction, button: Button):
-        await show_pending_contracts(interaction, page=self.return_page)
+async def _apply_claim_field(message, claimer_id, view=None):
+    """Показать на карточке, кто взял контракт. Кнопки не снимаем — перехват разрешён."""
+    emb = message.embeds[0] if message.embeds else discord.Embed(title="Контракт")
+    fields = [(f.name, f.value, f.inline) for f in emb.fields if f.name != "Взял"]
+    fields.append(("Взял", f"<@{claimer_id}> (`{claimer_id}`)", False))
+    emb.clear_fields()
+    for name, value, inline in fields[-24:]:
+        emb.add_field(name=name, value=str(value)[:1024], inline=inline)
+    kwargs = {"embed": emb}
+    if view is not None:
+        kwargs["view"] = view
+    await message.edit(**kwargs)
+
+
+async def mark_contract_claimed(client, channel_id, message_id, claimer_id, view=None):
+    """Отметить взявшего на сообщении-ревью (в т.ч. зеркале с сайта)."""
+    if not channel_id or not message_id or not claimer_id:
+        return False
+    try:
+        ch = client.get_channel(int(channel_id))
+        if ch is None:
+            ch = await client.fetch_channel(int(channel_id))
+        msg = await ch.fetch_message(int(message_id))
+        await _apply_claim_field(msg, str(claimer_id), view)
+        return True
+    except Exception as e:
+        print(f"[contract-claim] warn: {e}")
+        return False
+
 
 PROMO_EXCLUDED_TYPES = {
     "активация",

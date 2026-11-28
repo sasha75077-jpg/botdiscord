@@ -19,6 +19,32 @@ async function caller(c: any, env: Env) {
 const AGITATION_TYPES = ['агитации-маркетплейс', 'агитации-wn']
 const ALL_TYPES = ['активация', 'дары-моря', 'металлургия-сдача', 'металлургия-добыча', 'товары', 'ателье', 'тюнинг', 'курьер-еды', ...AGITATION_TYPES]
 
+// Имя взявшего: в базе только discord_id, поэтому подтягиваем по уникальным
+// ID одним запросом на человека (а не на каждую строку списка).
+async function takerNames(env: Env, rows: Array<{ claimed_by?: string | null }>): Promise<Record<string, string>> {
+  const ids = [...new Set(rows.map(r => r.claimed_by).filter((id): id is string => !!id))]
+  const names: Record<string, string> = {}
+  await Promise.all(ids.map(async id => {
+    if (!env.DISCORD_BOT_TOKEN) return
+    try {
+      const resp = await fetch(`${env.DISCORD_API_ENDPOINT}/users/${id}`, {
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+      })
+      if (!resp.ok) return
+      const u = await resp.json<{ username: string; discriminator?: string }>()
+      names[id] = u.discriminator && u.discriminator !== '0'
+        ? `${u.username}#${u.discriminator}`
+        : u.username
+    } catch { /* сеть/лимит — покажем ID */ }
+  }))
+  return names
+}
+
+async function withTaker(env: Env, row: any) {
+  const names = await takerNames(env, [row])
+  return { ...row, claimed_by_username: row.claimed_by ? (names[row.claimed_by] || null) : null }
+}
+
 // GET /guilds/:guildId/contracts/
 contracts.get('/:guildId/contracts/', async (c) => {
   const guildId = c.req.param('guildId')
@@ -66,7 +92,12 @@ contracts.get('/:guildId/contracts/', async (c) => {
   params.push(limit)
 
   const result = await c.env.DB.prepare(query).bind(...params).all()
-  return c.json(result.results)
+  const rows = result.results as any[]
+  const names = await takerNames(c.env, rows)
+  return c.json(rows.map(r => ({
+    ...r,
+    claimed_by_username: r.claimed_by ? (names[r.claimed_by] || null) : null,
+  })))
 })
 
 // POST /guilds/:guildId/contracts/ - подача контракта с сайта (JSON или multipart со скринами).
@@ -316,7 +347,7 @@ contracts.get('/:guildId/contracts/:contractId', async (c) => {
     return c.json({ error: 'Forbidden' }, 403)
   }
 
-  return c.json(contract)
+  return c.json(await withTaker(c.env, contract))
 })
 
 // POST /guilds/:guildId/contracts/:contractId/claim - взять (staff, можно перезабрать)
@@ -343,7 +374,7 @@ contracts.post('/:guildId/contracts/:contractId/claim', async (c) => {
   ).bind(who.discord_id, contractId).run()
   const updated = await c.env.DB.prepare('SELECT * FROM contracts WHERE id = ?')
     .bind(contractId).first()
-  return c.json(updated)
+  return c.json(await withTaker(c.env, updated))
 })
 // PUT /guilds/:guildId/contracts/:contractId (admin/owner: approve/reject, только взятые)
 contracts.put('/:guildId/contracts/:contractId', async (c) => {

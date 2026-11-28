@@ -79,6 +79,11 @@ export default function ContractsPage() {
                   <p className="text-sm text-gray-500 truncate">
                     {ct.nickname || ct.discord_id} • {ct.created_at}
                   </p>
+                  {ct.claimed_by && (
+                    <p className="text-sm font-medium text-primary-600 dark:text-primary-400 truncate">
+                      Взял: {ct.claimed_by_username || ct.claimed_by}
+                    </p>
+                  )}
                 </div>
                 <span
                   className={`px-3 py-1 rounded-full text-xs font-medium flex-shrink-0 ${

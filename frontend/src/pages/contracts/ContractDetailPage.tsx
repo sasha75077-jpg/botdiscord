@@ -85,7 +85,14 @@ export default function ContractDetailPage() {
           <p><span className="text-gray-500">Отправитель:</span> <span className="font-mono">{ct.nickname || ct.discord_id}</span></p>
           <p><span className="text-gray-500">Дата:</span> {ct.created_at}</p>
           {ct.price ? <p><span className="text-gray-500">Сумма:</span> {ct.price}</p> : null}
-          {ct.claimed_by ? <p><span className="text-gray-500">Взял:</span> <span className="font-mono">{ct.claimed_by}</span></p> : null}
+          {ct.claimed_by ? (
+            <p>
+              <span className="text-gray-500">Взял:</span>{' '}
+              <span className="font-medium">{ct.claimed_by_username || ct.claimed_by}</span>{' '}
+              <span className="text-gray-400 font-mono text-xs">({ct.claimed_by})</span>
+              {ct.claimed_at ? ` • ${ct.claimed_at}` : ''}
+            </p>
+          ) : null}
           {ct.admin_notes ? <p><span className="text-gray-500">Заметка:</span> {ct.admin_notes}</p> : null}
         </div>
 
@@ -100,11 +107,16 @@ export default function ContractDetailPage() {
           </div>
         )}
 
-        {isStaff && ct.status === 'pending' && !ct.claimed_by && (
+        {isStaff && ct.status === 'pending' && (
           <div className="mt-4">
             <button onClick={() => claim.mutate()} disabled={claim.isPending} className="btn btn-primary flex items-center gap-2">
-              <Hand size={18} /> Взять
+              <Hand size={18} /> {ct.claimed_by ? 'Перехватить' : 'Взять'}
             </button>
+            {ct.claimed_by && (
+              <span className="ml-3 text-sm text-gray-500">
+                Сейчас у {ct.claimed_by_username || ct.claimed_by}
+              </span>
+            )}
           </div>
         )}
 
