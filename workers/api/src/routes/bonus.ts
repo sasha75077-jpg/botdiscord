@@ -45,6 +45,11 @@ function weekLocked(weekEnd: string): boolean {
   return todayStart.getTime() > end
 }
 
+function ruDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '')
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : iso || ''
+}
+
 function currentWeek(): { week_start: string; week_end: string } {
   const now = new Date()
   const day = (now.getUTCDay() + 6) % 7
@@ -184,10 +189,19 @@ bonus.post('/:guildId/bonus', async (c) => {
   const guildId = c.req.param('guildId')
   const who = await caller(c, c.env)
   if (!who) return c.json({ error: 'Сессия истекла, войди заново' }, 401)
-  if (!who.discord_id) return c.json({ error: 'Подача только через Discord-вход' }, 403)
   if (!sameGuild(who, guildId)) return c.json({ error: 'Forbidden' }, 403)
 
-  const body = await c.req.json<{ week_start?: string; week_end?: string }>()
+  const body = await c.req.json<{
+    week_start?: string; week_end?: string; recipient_discord_id?: string
+  }>()
+  const requestedRecipient = body.recipient_discord_id ? String(body.recipient_discord_id).trim() : ''
+  // Админ/владелец может подать премию за другого; обычный пользователь — только за себя.
+  if (requestedRecipient && requestedRecipient !== who.discord_id && !isAdmin(who.role)) {
+    return c.json({ error: 'Подать за другого может только админ' }, 403)
+  }
+  const recipient = requestedRecipient || who.discord_id
+  if (!recipient) return c.json({ error: 'Нужен Discord ID получателя' }, 403)
+
   let { week_start, week_end } = body
   const cur = currentWeek()
   if (!week_start || !week_end) {
@@ -202,14 +216,14 @@ bonus.post('/:guildId/bonus', async (c) => {
   const dup = await c.env.DB.prepare(
     `SELECT id FROM bonus_reports WHERE guild_id = ? AND recipient_discord_id = ?
      AND week_start = ? AND week_end = ? AND status IN ('pending','approved') LIMIT 1`
-  ).bind(guildId, who.discord_id, week_start, week_end).first()
+  ).bind(guildId, recipient, week_start, week_end).first()
   if (dup) return c.json({ error: 'Премия за эту неделю уже подана' }, 409)
 
   // Какие контракты войдут: approved за неделю (даты: ISO и DD.MM.YYYY)
   const allApproved = await c.env.DB.prepare(
     `SELECT id, contract_type, price, created_at FROM contracts
      WHERE guild_id = ? AND discord_id = ? AND status = 'approved'`
-  ).bind(guildId, who.discord_id).all()
+  ).bind(guildId, recipient).all()
   const inWeek = (allApproved.results as any[]).filter((r) => {
     const day = contractDay(String(r.created_at || ''))
     return day && day >= (week_start as string) && day <= (week_end as string)
@@ -219,12 +233,12 @@ bonus.post('/:guildId/bonus', async (c) => {
     `INSERT INTO bonus_reports (guild_id, reporter_discord_id, recipient_discord_id,
       recipient_nickname, bonus_type, amount, reason, status, contracts_json, week_start, week_end)
      VALUES (?, ?, ?, ?, 'weekly', 0, ?, 'pending', ?, ?, ?)`
-  ).bind(guildId, who.discord_id, who.discord_id, who.discord_id,
+  ).bind(guildId, who.discord_id || recipient, recipient, recipient,
     `${week_start}..${week_end}`, JSON.stringify(inWeek), week_start, week_end).run()
   const row = await c.env.DB.prepare('SELECT * FROM bonus_reports WHERE id = ?')
     .bind(res.meta.last_row_id).first()
   // Сразу считаем разбивку как при принятии, чтобы сайт показывал суммы
-  const preview = await calcBonus(c.env, guildId, who.discord_id, week_start, week_end)
+  const preview = await calcBonus(c.env, guildId, recipient, week_start, week_end)
   return c.json({ ...row as object, calc: preview })
 })
 
@@ -238,6 +252,68 @@ bonus.get('/:guildId/bonus/preview', async (c) => {
   const cur = currentWeek()
   const calc = await calcBonus(c.env, guildId, who.discord_id, cur.week_start, cur.week_end)
   return c.json({ ...cur, ...calc })
+})
+
+// GET /guilds/:guildId/bonus/overview?week_start=&week_end= - сводка по пользователям (admin+)
+// Показывает всех, у кого за неделю есть принятые контракты, и состояние премии.
+bonus.get('/:guildId/bonus/overview', async (c) => {
+  const guildId = c.req.param('guildId')
+  const who = await caller(c, c.env)
+  if (!who || !sameGuild(who, guildId)) return c.json({ error: 'Forbidden' }, 403)
+  if (!isAdmin(who.role)) return c.json({ error: 'Forbidden' }, 403)
+
+  const cur = currentWeek()
+  const weekStart = c.req.query('week_start') || cur.week_start
+  const weekEnd = c.req.query('week_end') || cur.week_end
+
+  const approved = await c.env.DB.prepare(
+    `SELECT discord_id, contract_type, price, created_at FROM contracts
+     WHERE guild_id = ? AND status = 'approved'`
+  ).bind(guildId).all()
+  const byUser = new Map<string, { discord_id: string; contracts_count: number; contracts_sum: number }>()
+  for (const r of approved.results as any[]) {
+    const day = contractDay(String(r.created_at || ''))
+    if (!day || day < weekStart || day > weekEnd) continue
+    const id = String(r.discord_id || '')
+    if (!id) continue
+    const curUser = byUser.get(id) || { discord_id: id, contracts_count: 0, contracts_sum: 0 }
+    curUser.contracts_count++
+    curUser.contracts_sum += Number(r.price || 0)
+    byUser.set(id, curUser)
+  }
+
+  const reports = await c.env.DB.prepare(
+    `SELECT b.*, u.static as user_static FROM bonus_reports b
+     LEFT JOIN users u ON u.discord_id = b.recipient_discord_id AND u.guild_id = b.guild_id
+     WHERE b.guild_id = ? AND b.week_start = ? AND b.week_end = ?
+     ORDER BY b.created_at DESC`
+  ).bind(guildId, weekStart, weekEnd).all()
+  const reportByUser = new Map<string, any>()
+  for (const r of reports.results as any[]) {
+    const id = String(r.recipient_discord_id || '')
+    if (id && !reportByUser.has(id)) reportByUser.set(id, r)
+  }
+  // В сводку попадают и те, у кого премия уже есть, но контракты в базе не найдены.
+  for (const [id, r] of reportByUser) {
+    if (!byUser.has(id)) byUser.set(id, { discord_id: id, contracts_count: 0, contracts_sum: 0 })
+  }
+
+  const rows = [...byUser.values()].map((row) => ({
+    ...row,
+    static: (reportByUser.get(row.discord_id) as any)?.user_static || null,
+    report: reportByUser.get(row.discord_id) || null,
+  }))
+  const people = await enrichMany(c.env, rows, 'discord_id')
+  const approvedReports = (reports.results as any[]).filter((r) => r.status === 'approved')
+  return c.json({
+    week_start: weekStart,
+    week_end: weekEnd,
+    users: people,
+    total_contracts: people.reduce((s, p: any) => s + (p.contracts_count || 0), 0),
+    total_contracts_sum: people.reduce((s, p: any) => s + (p.contracts_sum || 0), 0),
+    total_bonus: approvedReports.reduce((s, r) => s + Number(r.amount || 0), 0),
+    approved_count: approvedReports.length,
+  })
 })
 
 // PUT /guilds/:guildId/bonus/:id/approve - принять (admin/owner, только открытая неделя)
@@ -319,10 +395,6 @@ bonus.get('/:guildId/bonus/export', async (c) => {
     weekEnd = prevSun.toISOString().slice(0, 10)
   }
 
-  const guild = await c.env.DB.prepare(
-    'SELECT guild_name FROM guilds WHERE guild_id = ?'
-  ).bind(guildId).first<{ guild_name: string }>()
-
   const rows = await c.env.DB.prepare(
     `SELECT b.*, u.static as user_static FROM bonus_reports b
      LEFT JOIN users u ON u.discord_id = b.recipient_discord_id AND u.guild_id = b.guild_id
@@ -332,12 +404,9 @@ bonus.get('/:guildId/bonus/export', async (c) => {
   ).bind(guildId, weekStart, weekEnd).all()
 
   const commentParam = c.req.query('comment') || ''
-  const lines: string[] = [
-    `Премия семьи ${guild?.guild_name || guildId} за неделю с ${weekStart} по ${weekEnd}`,
-    '',
-  ]
+  const lines: string[] = []
   for (const r of rows.results as any[]) {
-    const comment = commentParam || `премия за неделю с ${weekStart} по ${weekEnd}`
+    const comment = commentParam || `премия за неделю с ${ruDate(weekStart)} по ${ruDate(weekEnd)}`
     lines.push(String(r.user_static || r.recipient_discord_id))
     lines.push(String(r.amount ?? 0))
     lines.push(comment)
