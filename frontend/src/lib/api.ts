@@ -224,6 +224,16 @@ export const usersApi = {
     api.put(`/guilds/${guildId}/users/me`, { static: value }),
 };
 
+export const KICK_LABELS: Record<string, string> = {
+  kicked: 'Кик выполнен и подтверждён',
+  protected: 'Кик пропущен — создатель сервера',
+  not_on_server: 'Участника уже нет на сервере',
+  forbidden: 'Не хватает прав на кик',
+  failed: 'Discord отказал в кике',
+  verify_failed: 'Кик запрошен, но участник остался',
+  error: 'Ошибка кика',
+};
+
 // Applications API
 export const applicationsApi = {
   list: (guildId: string, status?: string) =>
@@ -236,6 +246,8 @@ export const applicationsApi = {
     api.post(`/guilds/${guildId}/applications/${id}/claim`),
   decide: (guildId: string, id: number, accepted: boolean, reason?: string) =>
     api.post(`/guilds/${guildId}/applications/${id}/decide`, { accepted, reason }),
+  delete: (guildId: string, id: number, reason?: string) =>
+    api.post(`/guilds/${guildId}/applications/${id}/delete`, { reason }),
   messages: (guildId: string, id: number) =>
     api.get(`/guilds/${guildId}/applications/${id}/messages`),
   postMessage: (guildId: string, id: number, content: string) =>

@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
+import { writeActionLog } from './_log'
 
 const sync = new Hono<{ Bindings: Env }>()
 
@@ -25,11 +26,18 @@ sync.post('/:guildId/applications/sync', async (c) => {
     external_id: string; discord_id: string; status?: string; reason?: string;
     claimed_by?: string; decided_by?: string; thread_id?: string;
     log_channel_id?: string; log_message_id?: string; answers?: Record<string, string>;
+    kick_result?: string; kick_detail?: string; kick_attempted_at?: string;
   }>()
   if (!body.external_id || !body.discord_id) {
     return c.json({ error: 'Missing external_id or discord_id' }, 400)
   }
   const status = mapStatus(body.status, { CLAIMED: 'pending', NEW: 'pending', TAKEN: 'pending' })
+  // Бот присылает результат проверки кика отдельно от решения заявки.
+  const kick = body.kick_result ? {
+    result: String(body.kick_result).slice(0, 64),
+    detail: body.kick_detail ? String(body.kick_detail).slice(0, 1000) : null,
+    at: body.kick_attempted_at || new Date().toISOString(),
+  } : null
 
   const existing: any = await c.env.DB.prepare(
     'SELECT * FROM applications WHERE external_id = ?'
@@ -43,20 +51,60 @@ sync.post('/:guildId/applications/sync', async (c) => {
         log_channel_id = COALESCE(?, log_channel_id),
         log_message_id = COALESCE(?, log_message_id),
         answers = COALESCE(?, answers),
+        kick_result = COALESCE(?, kick_result),
+        kick_detail = COALESCE(?, kick_detail),
+        kick_attempted_at = COALESCE(?, kick_attempted_at),
         updated_at = CURRENT_TIMESTAMP WHERE id = ?`
     ).bind(status, body.reason || existing.admin_notes,
       body.claimed_by || null, body.decided_by || null,
       body.thread_id || null, body.log_channel_id || null, body.log_message_id || null,
       body.answers ? JSON.stringify(body.answers) : null,
+      kick?.result || null, kick?.detail || null, kick?.at || null,
       existing.id).run()
+
+    if (existing.status !== status && (status === 'approved' || status === 'rejected')) {
+      await writeActionLog(c.env, guildId, {
+        action: status === 'approved' ? 'application_approved' : 'application_rejected',
+        entity_type: 'application',
+        entity_id: String(existing.id),
+        actor_discord_id: body.decided_by || null,
+        reason: body.reason || null,
+        details: { source: 'discord_bot' },
+      })
+    }
+    if (kick && !existing.kick_result) {
+      await writeActionLog(c.env, guildId, {
+        action: 'application_kick',
+        entity_type: 'application',
+        entity_id: String(existing.id),
+        actor_discord_id: body.decided_by || null,
+        reason: kick.result,
+        details: { detail: kick.detail, attempted_at: kick.at },
+      })
+    }
     return c.json({ id: existing.id, updated: true })
   }
   const res = await c.env.DB.prepare(
-    'INSERT INTO applications (external_id, guild_id, discord_id, status, admin_notes, claimed_by, decided_by, thread_id, log_channel_id, log_message_id, answers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    `INSERT INTO applications
+      (external_id, guild_id, discord_id, status, admin_notes, claimed_by, decided_by,
+       thread_id, log_channel_id, log_message_id, answers,
+       kick_result, kick_detail, kick_attempted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(body.external_id, guildId, body.discord_id, status, body.reason || null,
     body.claimed_by || null, body.decided_by || null,
     body.thread_id || null, body.log_channel_id || null, body.log_message_id || null,
-    body.answers ? JSON.stringify(body.answers) : null).run()
+    body.answers ? JSON.stringify(body.answers) : null,
+    kick?.result || null, kick?.detail || null, kick?.at || null).run()
+  if (kick) {
+    await writeActionLog(c.env, guildId, {
+      action: 'application_kick',
+      entity_type: 'application',
+      entity_id: String(res.meta.last_row_id),
+      actor_discord_id: body.decided_by || null,
+      reason: kick.result,
+      details: { detail: kick.detail, attempted_at: kick.at },
+    })
+  }
   return c.json({ id: res.meta.last_row_id, created: true })
 })
 

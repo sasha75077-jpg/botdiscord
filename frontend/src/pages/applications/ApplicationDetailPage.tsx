@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { applicationsApi, guildsApi, asArray } from '@/lib/api';
+import { applicationsApi, guildsApi, asArray, KICK_LABELS } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
-import { ArrowLeft, CheckCircle, XCircle, Hand, Send } from 'lucide-react';
+import { ArrowLeft, CheckCircle, XCircle, Hand, Send, Trash2 } from 'lucide-react';
 import { DEFAULT_QUESTIONS, type Question } from '@/components/ApplicationForm';
 
 function Person({ p, label }: { p: any; label: string }) {
@@ -92,6 +92,14 @@ export default function ApplicationDetailPage() {
     },
     onError: (e: any) => setMsg(e.response?.data?.error || 'Ошибка отправки'),
   });
+  const remove = useMutation({
+    mutationFn: (why?: string) => applicationsApi.delete(guildId, appId, why || reason || undefined),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['applications', guildId] });
+      setMsg('✅ Заявка удалена. Кандидат может подать заново.');
+    },
+    onError: (e: any) => setMsg(e.response?.data?.error || 'Не удалось удалить заявку'),
+  });
 
   if (isLoading) return <p className="text-gray-500">Загрузка...</p>;
   if (!app) return <p className="text-gray-500">Заявка не найдена.</p>;
@@ -117,10 +125,37 @@ export default function ApplicationDetailPage() {
       <div className="card">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
           <h1 className="text-2xl font-bold">Заявка #{app.id}</h1>
-          <span className="px-3 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300">
-            {app.status}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="px-3 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300">
+              {app.status}
+            </span>
+            {isAdmin && (
+              <button
+                onClick={() => {
+                  const why = window.prompt('Удалить заявку? После удаления можно подать заново.\nПричина (для журнала):', 'Проверка — удалено для повторной подачи');
+                  if (why !== null) remove.mutate(why);
+                }}
+                disabled={remove.isPending}
+                className="btn btn-secondary px-3 text-red-600 dark:text-red-400 flex items-center gap-2"
+                title="Удалить заявку"
+              >
+                <Trash2 size={16} /> Удалить
+              </button>
+            )}
+          </div>
         </div>
+
+        {app.kick_result && (
+          <div className={`mb-4 p-3 rounded-lg text-sm ${
+            app.kick_result === 'kicked'
+              ? 'bg-green-50 text-green-800 dark:bg-green-900/20 dark:text-green-300'
+              : 'bg-gray-50 text-gray-700 dark:bg-dark-700 dark:text-gray-300'
+          }`}>
+            <p className="font-semibold">👢 Проверка кика: {KICK_LABELS[app.kick_result] || app.kick_result}</p>
+            {app.kick_detail && <p className="mt-1">{app.kick_detail}</p>}
+            {app.kick_attempted_at && <p className="text-xs mt-1 opacity-70">Проверено: {app.kick_attempted_at}</p>}
+          </div>
+        )}
         <div className="flex flex-wrap gap-6 mb-4">
           <Person p={app.applicant} label="Кандидат" />
           <Person p={app.taker} label="Взял" />

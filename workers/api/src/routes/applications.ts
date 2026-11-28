@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Env } from '../index'
 import { verifyToken } from './auth'
+import { writeActionLog, actorLabel } from './_log'
 
 const apps = new Hono<{ Bindings: Env }>()
 
@@ -68,7 +69,7 @@ apps.get('/:guildId/applications', async (c) => {
   if (!u) return c.json({ error: 'Forbidden' }, 403)
 
   const status = c.req.query('status')
-  let query = 'SELECT * FROM applications WHERE guild_id = ?'
+  let query = 'SELECT * FROM applications WHERE guild_id = ? AND deleted_at IS NULL'
   const params: any[] = [guildId]
   if (RANK[role] < RANK.recruiter) {
     // Обычный юзер видит только свои
@@ -95,7 +96,7 @@ apps.get('/:guildId/applications/open', async (c) => {
   const discordId = c.req.query('discord_id')
   if (!discordId) return c.json({ error: 'Missing discord_id' }, 400)
   const row: any = await c.env.DB.prepare(
-    "SELECT id, status, created_at FROM applications WHERE guild_id = ? AND discord_id = ? AND status = 'pending' LIMIT 1"
+    "SELECT id, status, created_at FROM applications WHERE guild_id = ? AND discord_id = ? AND status = 'pending' AND deleted_at IS NULL LIMIT 1"
   ).bind(guildId, discordId).first()
   return c.json({ open: row || null })
 })
@@ -106,7 +107,7 @@ apps.get('/:guildId/applications/:id', async (c) => {
   if (!u) return c.json({ error: 'Forbidden' }, 403)
 
   const row: any = await c.env.DB.prepare(
-    'SELECT * FROM applications WHERE id = ? AND guild_id = ?'
+    'SELECT * FROM applications WHERE id = ? AND guild_id = ? AND deleted_at IS NULL'
   ).bind(id, guildId).first()
   if (!row) return c.json({ error: 'Not found' }, 404)
 
@@ -163,7 +164,7 @@ apps.post('/:guildId/applications', async (c) => {
     if (block) return c.json({ error: block }, 403)
     // Уже принятая заявка есть - в семье, повторно нельзя
     const accepted = await c.env.DB.prepare(
-      "SELECT id FROM applications WHERE guild_id = ? AND discord_id = ? AND status = 'approved' LIMIT 1"
+      "SELECT id FROM applications WHERE guild_id = ? AND discord_id = ? AND status = 'approved' AND deleted_at IS NULL LIMIT 1"
     ).bind(guildId, u.discord_id).first()
     if (accepted) return c.json({ error: 'Твоя заявка уже принята - ты в семье' }, 403)
   }
@@ -195,7 +196,7 @@ apps.post('/:guildId/applications', async (c) => {
 
   // Одна открытая заявка на пользователя
   const open = await c.env.DB.prepare(
-    "SELECT id FROM applications WHERE guild_id = ? AND discord_id = ? AND status = 'pending' LIMIT 1"
+    "SELECT id FROM applications WHERE guild_id = ? AND discord_id = ? AND status = 'pending' AND deleted_at IS NULL LIMIT 1"
   ).bind(guildId, u.discord_id).first()
   if (open) return c.json({ error: 'У тебя уже есть открытая заявка' }, 409)
 
@@ -218,7 +219,7 @@ apps.post('/:guildId/applications/:id/claim', async (c) => {
   if (role !== 'owner' && u.guild_id !== guildId) return c.json({ error: 'Forbidden' }, 403)
 
   const row: any = await c.env.DB.prepare(
-    'SELECT * FROM applications WHERE id = ? AND guild_id = ?'
+    'SELECT * FROM applications WHERE id = ? AND guild_id = ? AND deleted_at IS NULL'
   ).bind(id, guildId).first()
   if (!row) return c.json({ error: 'Not found' }, 404)
   if (row.status !== 'pending') return c.json({ error: 'Заявка уже закрыта' }, 409)
@@ -246,7 +247,7 @@ apps.post('/:guildId/applications/:id/decide', async (c) => {
 
   const body = await c.req.json<{ accepted: boolean; reason?: string }>()
   const row: any = await c.env.DB.prepare(
-    'SELECT * FROM applications WHERE id = ? AND guild_id = ?'
+    'SELECT * FROM applications WHERE id = ? AND guild_id = ? AND deleted_at IS NULL'
   ).bind(id, guildId).first()
   if (!row) return c.json({ error: 'Not found' }, 404)
   if (row.status !== 'pending') return c.json({ error: 'Заявка уже закрыта' }, 409)
@@ -261,8 +262,48 @@ apps.post('/:guildId/applications/:id/decide', async (c) => {
   await c.env.DB.prepare(
     'UPDATE applications SET status = ?, decided_by = ?, admin_notes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
   ).bind(body.accepted ? 'approved' : 'rejected', u.discord_id || u.email, body.reason || null, id).run()
+  await writeActionLog(c.env, guildId, {
+    action: body.accepted ? 'application_approved' : 'application_rejected',
+    entity_type: 'application',
+    entity_id: row.external_id || id,
+    actor_discord_id: u.discord_id || null,
+    actor_username: u.email || null,
+    reason: body.reason || null,
+    details: { source: 'site', applicant: row.discord_id },
+  })
   const updated: any = await c.env.DB.prepare('SELECT * FROM applications WHERE id = ?').bind(id).first()
   return c.json(await withPeople(c.env, updated))
+})
+
+// POST /guilds/:guildId/applications/:id/delete - мягкое удаление (admin+), повторная подача разрешена
+apps.post('/:guildId/applications/:id/delete', async (c) => {
+  const guildId = c.req.param('guildId')
+  const id = c.req.param('id')
+  const u = await me(c, c.env)
+  const role = roleOf(u)
+  if (!u || RANK[role] < RANK.admin) return c.json({ error: 'Forbidden' }, 403)
+  if (role !== 'owner' && u.guild_id !== guildId) return c.json({ error: 'Forbidden' }, 403)
+
+  const row: any = await c.env.DB.prepare(
+    'SELECT * FROM applications WHERE id = ? AND guild_id = ? AND deleted_at IS NULL'
+  ).bind(id, guildId).first()
+  if (!row) return c.json({ error: 'Not found' }, 404)
+
+  const body = await c.req.json<{ reason?: string }>().catch((): { reason?: string } => ({}))
+  const reason = (body.reason || '').trim().slice(0, 500) || 'Удалено для повторной подачи'
+  await c.env.DB.prepare(
+    'UPDATE applications SET deleted_at = CURRENT_TIMESTAMP, delete_reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+  ).bind(reason, id).run()
+  await writeActionLog(c.env, guildId, {
+    action: 'application_delete',
+    entity_type: 'application',
+    entity_id: row.external_id || id,
+    actor_discord_id: u.discord_id || null,
+    actor_username: u.email || null,
+    reason,
+    details: { applicant: row.discord_id, status: row.status, source: 'site' },
+  })
+  return c.json({ ok: true, id })
 })
 
 // GET /guilds/:guildId/applications/:id/messages - переписка (staff + кандидат)
@@ -273,7 +314,7 @@ apps.get('/:guildId/applications/:id/messages', async (c) => {
   if (!u) return c.json({ error: 'Forbidden' }, 403)
 
   const row: any = await c.env.DB.prepare(
-    'SELECT * FROM applications WHERE id = ? AND guild_id = ?'
+    'SELECT * FROM applications WHERE id = ? AND guild_id = ? AND deleted_at IS NULL'
   ).bind(id, guildId).first()
   if (!row) return c.json({ error: 'Not found' }, 404)
 
@@ -295,7 +336,7 @@ apps.post('/:guildId/applications/:id/messages', async (c) => {
   if (!u || !u.discord_id) return c.json({ error: 'Forbidden' }, 403)
 
   const row: any = await c.env.DB.prepare(
-    'SELECT * FROM applications WHERE id = ? AND guild_id = ?'
+    'SELECT * FROM applications WHERE id = ? AND guild_id = ? AND deleted_at IS NULL'
   ).bind(id, guildId).first()
   if (!row) return c.json({ error: 'Not found' }, 404)
 

@@ -52,10 +52,16 @@ def queue_contract_sync(guild_id, ts, discord_id, contract_type,
 
 def queue_application_sync(guild_id, app_id, discord_id, status="PENDING", reason=None,
                            claimed_by=None, decided_by=None, thread_id=None,
-                           log_channel_id=None, log_message_id=None, answers=None):
-    """Синхронизация заявки (external_id = uuid бота)."""
+                           log_channel_id=None, log_message_id=None, answers=None,
+                           kick=None):
+    """Синхронизация заявки (external_id = uuid бота).
+
+    kick — результат проверки кика после отклонения:
+    {"result": "kicked"|"protected"|"failed"|..., "detail": "...", "at": ISO-время}.
+    """
     if not guild_id or not app_id or not discord_id:
         return
+    kick = kick or {}
     queue_sync(f"/guilds/{guild_id}/applications/sync", {
         "external_id": str(app_id),
         "discord_id": str(discord_id),
@@ -67,6 +73,9 @@ def queue_application_sync(guild_id, app_id, discord_id, status="PENDING", reaso
         "log_channel_id": str(log_channel_id) if log_channel_id else None,
         "log_message_id": str(log_message_id) if log_message_id else None,
         "answers": answers or None,
+        "kick_result": kick.get("result"),
+        "kick_detail": kick.get("detail"),
+        "kick_attempted_at": kick.get("at"),
     })
 
 

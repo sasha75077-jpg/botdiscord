@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { applicationsApi, guildsApi, asArray } from '@/lib/api';
+import { applicationsApi, guildsApi, asArray, KICK_LABELS } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { ClipboardList, Plus, Trash2, Save } from 'lucide-react';
 import { DEFAULT_QUESTIONS, type Question } from '@/components/ApplicationForm';
@@ -18,7 +18,8 @@ export default function ApplicationsPage() {
   const queryClient = useQueryClient();
   const guildId = user?.guild_id || '';
   const canManage = user?.role === 'owner' || user?.role === 'admin';
-  const [tab, setTab] = useState<string | undefined>('pending');
+  // По умолчанию открываем «Все» — так удобнее проверять и удалять заявки.
+  const [tab, setTab] = useState<string | undefined>(undefined);
 
   const { data, isLoading } = useQuery({
     queryKey: ['applications', guildId, tab],
@@ -58,6 +59,19 @@ export default function ApplicationsPage() {
     },
   });
 
+  const remove = useMutation({
+    mutationFn: ({ id, reason }: { id: number; reason: string }) =>
+      applicationsApi.delete(guildId, id, reason),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['applications', guildId] }),
+    onError: (e: any) => alert(e.response?.data?.error || 'Не удалось удалить заявку'),
+  });
+
+  const askDelete = (a: any) => {
+    const who = a.applicant?.username || a.discord_id || `#${a.id}`;
+    const reason = window.prompt(`Удалить заявку ${who}? После удаления человек сможет подать заново.\nПричина (для журнала):`, 'Проверка — удалено для повторной подачи');
+    if (reason !== null) remove.mutate({ id: Number(a.id), reason });
+  };
+
   const apps: any[] = asArray(data?.applications);
 
   return (
@@ -94,12 +108,12 @@ export default function ApplicationsPage() {
       ) : (
         <div className="space-y-3">
           {apps.map((a: any) => (
-            <Link key={a.id} to={`/applications/${a.id}`} className="block">
-              <div className="card hover:shadow-lg transition-shadow flex items-center gap-4">
+            <div key={a.id} className="card hover:shadow-lg transition-shadow flex items-center gap-4">
+              <Link to={`/applications/${a.id}`} className="flex-1 min-w-0 flex items-center gap-4">
                 {a.applicant?.avatar ? (
-                  <img src={a.applicant.avatar} alt="" className="w-12 h-12 rounded-full" />
+                  <img src={a.applicant.avatar} alt="" className="w-12 h-12 rounded-full flex-shrink-0" />
                 ) : (
-                  <div className="w-12 h-12 rounded-full bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center font-bold text-primary-600">
+                  <div className="w-12 h-12 rounded-full bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center font-bold text-primary-600 flex-shrink-0">
                     {(a.applicant?.username || '?')[0]}
                   </div>
                 )}
@@ -110,20 +124,35 @@ export default function ApplicationsPage() {
                   <p className="text-sm text-gray-500 truncate">
                     {a.taker?.username ? `Взял: ${a.taker.username}` : 'Не взята'} • {a.created_at}
                   </p>
+                  {a.kick_result && (
+                    <p className={`text-xs truncate ${a.kick_result === 'kicked' ? 'text-green-600 dark:text-green-400' : 'text-gray-500'}`}>
+                      👢 {KICK_LABELS[a.kick_result] || a.kick_result}
+                    </p>
+                  )}
                 </div>
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-medium ${
-                    a.status === 'approved'
-                      ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
-                      : a.status === 'rejected'
-                        ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
-                        : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300'
-                  }`}
+              </Link>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-medium flex-shrink-0 ${
+                  a.status === 'approved'
+                    ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
+                    : a.status === 'rejected'
+                      ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
+                      : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300'
+                }`}
+              >
+                {a.status === 'approved' ? 'Принята' : a.status === 'rejected' ? 'Отклонена' : 'Ожидает'}
+              </span>
+              {canManage && (
+                <button
+                  onClick={() => askDelete(a)}
+                  disabled={remove.isPending}
+                  title="Удалить заявку (можно подать заново)"
+                  className="btn btn-secondary px-3 text-red-600 dark:text-red-400 flex-shrink-0"
                 >
-                  {a.status === 'approved' ? 'Принята' : a.status === 'rejected' ? 'Отклонена' : 'Ожидает'}
-                </span>
-              </div>
-            </Link>
+                  <Trash2 size={16} />
+                </button>
+              )}
+            </div>
           ))}
         </div>
       )}

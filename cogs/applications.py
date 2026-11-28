@@ -29,6 +29,19 @@ SET_APPS_TEMP_ROLE_KEY = "applications_temp_role_id"
 SET_APPS_QUESTIONS_KEY = "application_questions"
 SET_APPS_POLL_CURSOR_KEY = "apps_poll_cursor"
 
+# Этот Discord ID бот не кикует ни при каких обстоятельствах: это создатель
+# сервера. Вместо кика пишем в лог, что попытка была, но кик невозможен.
+PROTECTED_KICK_IDS = {"335065897398042626"}
+KICK_LABELS = {
+    "kicked": "кик выполнен и подтверждён",
+    "protected": "кик пропущен — создатель сервера",
+    "not_on_server": "участника уже нет на сервере",
+    "forbidden": "нет прав на кик",
+    "failed": "Discord отказал в кике",
+    "verify_failed": "кик запрошен, но участник остался",
+    "error": "ошибка кика",
+}
+
 DEFAULT_QUESTIONS = [
     {"id": "nickname", "label": "Игровой никнейм", "required": True},
     {"id": "age", "label": "Возраст", "required": True},
@@ -215,6 +228,91 @@ async def fetch_member_safe(guild: discord.Guild, user_id: int) -> discord.Membe
         except discord.NotFound:
             return None
     return member
+
+
+async def kick_after_reject(guild: discord.Guild, member, app_id: str,
+                            reason: str | None = None, decider_id: str | None = None) -> dict:
+    """Отклонение заявки = кик кандидата с сервера.
+
+    Кик всегда проверяется повторным запросом участника: если Discord вернул
+    404 — кик действительно прошёл. Результат пишется в канал заявок и уходит
+    в панель (D1), чтобы было видно, что именно сделал бот.
+    """
+    at = now_iso()
+    user_id = int(getattr(member, "id", 0) or 0)
+    result = "not_on_server"
+    detail = "Кандидат уже не на сервере — кик не потребовался"
+
+    if user_id:
+        is_protected = str(user_id) in PROTECTED_KICK_IDS or getattr(guild, "owner_id", None) == user_id
+        if is_protected:
+            # Никакого запроса на кик: создателя сервера Discord всё равно
+            # не даёт кикнуть. Фиксируем саму попытку в логе.
+            result = "protected"
+            detail = (
+                f"Попытка кика пользователя {user_id} при отклонении заявки {app_id[:8]}: "
+                "кик не выполнялся — это создатель сервера/защищённый ID, "
+                "бот не может его кикнуть ни при каком условии"
+            )
+        else:
+            kick_reason = f"Заявка {app_id} отклонена"
+            if reason:
+                kick_reason += f": {str(reason)[:300]}"
+            try:
+                await guild.kick(member, reason=kick_reason)
+                # Проверяем именно REST-запросом, а не кэш: сразу после кика
+                # кэш discord.py может ещё содержать участника.
+                left = True
+                for attempt in range(2):
+                    try:
+                        await guild.fetch_member(user_id)
+                        if attempt == 0:
+                            await asyncio.sleep(1)
+                    except discord.NotFound:
+                        left = None
+                        break
+                    except discord.HTTPException:
+                        left = "unknown"
+                        break
+                if left is None:
+                    result = "kicked"
+                    detail = f"Кик выполнен и проверен: <@{user_id}> отсутствует на сервере"
+                else:
+                    result = "verify_failed"
+                    detail = (
+                        f"Кик запрошен, но присутствие <@{user_id}> подтвердить не удалось "
+                        f"({left})" if left == "unknown"
+                        else f"Кик запрошен, но <@{user_id}> всё ещё на сервере"
+                    )
+            except discord.Forbidden:
+                result = "forbidden"
+                detail = "Не хватает прав на кик (Manage Members / иерархия ролей)"
+            except discord.HTTPException as e:
+                result = "failed"
+                detail = f"Discord отказал в кике: {type(e).__name__}: {e}"
+            except Exception as e:
+                result = "error"
+                detail = f"Ошибка кика: {type(e).__name__}: {e}"
+
+    try:
+        ch = await get_log_channel(guild)
+        if ch:
+            color = 0x2ECC71 if result == "kicked" else (0xF1C40F if result == "protected" else 0xE74C3C)
+            embed = discord.Embed(
+                title="👢 Проверка кика после отклонения заявки",
+                description=detail[:4000],
+                color=color,
+            )
+            embed.add_field(name="Результат", value=f"{result} — {KICK_LABELS.get(result, result)}", inline=True)
+            embed.add_field(name="Заявка", value=app_id[:8], inline=True)
+            if decider_id:
+                embed.add_field(name="Отклонил", value=f"<@{decider_id}>", inline=True)
+            embed.add_field(name="Проверено (UTC)", value=at, inline=False)
+            await ch.send(embed=embed)
+    except Exception as e:
+        print(f"[ApplicationsCog] kick log warn: {e}")
+
+    return {"result": result, "detail": detail, "at": at}
 
 
 def _parse_ts(s):
@@ -754,10 +852,11 @@ class ApplicationsCog(commands.Cog):
                 "UPDATE applications SET status='REJECTED', decided_by=?, decided_at=?, decision_reason=? WHERE id=?",
                 (str(interaction.user.id), now_iso(), "Кандидат покинул сервер", app_id),
             )
+            kick = await kick_after_reject(guild, None, app_id, "Кандидат покинул сервер", str(interaction.user.id))
             try:
                 from services.api_sync import queue_application_sync
                 queue_application_sync(str(guild.id), app_id, str(cand_id), "REJECTED", "Кандидат покинул сервер",
-                                       decided_by=str(interaction.user.id))
+                                       decided_by=str(interaction.user.id), kick=kick)
             except Exception as e:
                 print(f"[api_sync] warn: {e}")
             await self.refresh_message(
@@ -773,12 +872,7 @@ class ApplicationsCog(commands.Cog):
             "UPDATE applications SET status=?, decided_by=?, decided_at=?, decision_reason=? WHERE id=?",
             (new_status, str(interaction.user.id), now_iso(), reason, app_id),
         )
-        try:
-            from services.api_sync import queue_application_sync
-            queue_application_sync(str(guild.id), app_id, str(cand_id), new_status, reason,
-                                   decided_by=str(interaction.user.id))
-        except Exception as e:
-            print(f"[api_sync] warn: {e}")
+        kick = None
 
         temp_role = await get_temp_role(guild)
         if temp_role and temp_role in member.roles:
@@ -826,10 +920,24 @@ class ApplicationsCog(commands.Cog):
         except:
             pass
 
+        # After the DM (the person may lose access after the kick), do the kick
+        # and write a verified result to the panel + applications log channel.
+        if not accepted:
+            kick = await kick_after_reject(guild, member, app_id, reason, str(interaction.user.id))
+        try:
+            from services.api_sync import queue_application_sync
+            queue_application_sync(str(guild.id), app_id, str(cand_id), new_status, reason,
+                                   decided_by=str(interaction.user.id), kick=kick)
+        except Exception as e:
+            print(f"[api_sync] warn: {e}")
+
         status_text = "принята" if accepted else "отклонена"
         await self.close_thread_for_app(guild, app_id, note=f"🔒 Заявка {status_text}. Thread закрыт.")
 
-        return True, ("✅ Принято." if accepted else "✅ Отклонено.")
+        if accepted:
+            return True, "✅ Принято."
+        label = KICK_LABELS.get((kick or {}).get("result"), "результат неизвестен")
+        return True, f"✅ Отклонено. Кик: {label}. Подробности — в канале заявок и на сайте."
 
     @app_commands.command(name="заявка", description="Подать заявку на вступление в семью")
     async def apply_cmd(self, interaction: discord.Interaction):
@@ -901,7 +1009,12 @@ class ApplicationsCog(commands.Cog):
         newest = cursor
         for app in data.get("applications", []) or []:
             try:
-                await self._apply_site_app(guild, app)
+                if app.get("deleted_at"):
+                    # Заявку удалили на сайте: убираем зеркало, чтобы бот
+                    # снова разрешил подачу, и оставляем след в канале.
+                    await self._apply_site_delete(guild, app)
+                else:
+                    await self._apply_site_app(guild, app)
             except Exception as e:
                 print(f"[ApplicationsCog] apply warn: {e}")
             if str(app.get("updated_at") or "") > newest:
@@ -917,6 +1030,32 @@ class ApplicationsCog(commands.Cog):
     @staticmethod
     def _site_to_local(status: str | None) -> str:
         return {"approved": "ACCEPTED", "rejected": "REJECTED"}.get((status or "").lower(), "PENDING")
+
+    async def _apply_site_delete(self, guild: discord.Guild, app: dict):
+        ext, sid = app.get("external_id"), app.get("id")
+        local = None
+        if ext:
+            local = await fetch_one("SELECT * FROM applications WHERE id=?", (ext,))
+        if not local and sid:
+            local = await fetch_one("SELECT * FROM applications WHERE site_id=?", (sid,))
+        if local:
+            await execute("DELETE FROM applications WHERE id=?", (local["id"],))
+            try:
+                ch = guild.get_channel(int(local.get("log_channel_id") or 0))
+                if ch:
+                    msg = await ch.fetch_message(int(local["log_message_id"]))
+                    await msg.edit(view=None)
+            except Exception:
+                pass
+        try:
+            ch = await get_log_channel(guild)
+            if ch:
+                short = str(ext or sid or "")[:8] or "?"
+                reason = app.get("delete_reason") or "причина не указана"
+                await ch.send(
+                    f"🗑 Заявка #{short} удалена с сайта ({reason}). Повторная подача разрешена.")
+        except Exception as e:
+            print(f"[ApplicationsCog] site delete log warn: {e}")
 
     async def _apply_site_app(self, guild: discord.Guild, app: dict):
         gid = str(guild.id)
@@ -959,8 +1098,15 @@ class ApplicationsCog(commands.Cog):
             await self._thread_note(guild, local["id"], f"📌 Заявку взял с сайта: <@{app['claimed_by']}>")
         st = self._site_to_local(app.get("status"))
         if st in ("ACCEPTED", "REJECTED") and (local.get("status") or "") in ("PENDING", "CLAIMED"):
-            await self._apply_site_decision(guild, local, st == "ACCEPTED",
-                                            app.get("decided_by"), app.get("admin_notes"))
+            if app.get("kick_result") or app.get("kick_attempted_at"):
+                # Кик уже проверен ботом и записан в D1 — не повторяем.
+                await execute(
+                    "UPDATE applications SET status=?, decided_by=?, decision_reason=? WHERE id=?",
+                    (st, str(app.get("decided_by") or ""), app.get("admin_notes"), local["id"]),
+                )
+            else:
+                await self._apply_site_decision(guild, local, st == "ACCEPTED",
+                                                app.get("decided_by"), app.get("admin_notes"))
 
     async def _post_panel_for_mirror(self, guild: discord.Guild, local: dict):
         app_id = local["id"]
@@ -1058,12 +1204,17 @@ class ApplicationsCog(commands.Cog):
                     await member.send(f"❌ Твоя заявка ({app_id[:8]}) отклонена. Причина: {reason or '—'}")
         except Exception:
             pass
+
+        kick = None
+        if not accepted:
+            kick = await kick_after_reject(guild, member, app_id, reason, decider_id)
+
         status_text = "принята" if accepted else "отклонена"
         await self.close_thread_for_app(guild, app_id, note=f"🔒 Заявка {status_text} (сайт). Thread закрыт.")
         try:
             from services.api_sync import queue_application_sync
             queue_application_sync(str(guild.id), app_id, str(local["discord_user_id"]), new_status, reason,
-                                   decided_by=str(decider_id or ""))
+                                   decided_by=str(decider_id or ""), kick=kick)
         except Exception as e:
             print(f"[api_sync] warn: {e}")
 
