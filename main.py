@@ -89,8 +89,10 @@ class MyBot(commands.Bot):
             print(f"[SYNCED] {len(synced)} commands globally")
 
         # Запуск фоновых задач
-        if not poll_contracts_task.is_running():
-            poll_contracts_task.start()
+        # Google Sheets больше не источник контрактов: старый импорт раз в минуту
+        # затаскивал в bot.db архивные строки и потом заливал их в D1 как PENDING,
+        # из-за чего список подтверждения на Squella был забит старьём.
+        # Оставляем задачу выключенной — контракты приходят с сайта/из Discord.
 
         if not pending_counter_task.is_running():
             pending_counter_task.start()
@@ -275,7 +277,8 @@ async def _before_pending_counter_task():
 
 @tasks.loop(seconds=POLLING_INTERVAL)
 async def poll_contracts_task():
-    """Импорт контрактов из Google Sheets (если модуль включен)"""
+    """Импорт контрактов из Google Sheets — отключён, источник теперь не он."""
+    return
     if poll_lock.locked():
         print("[poll_contracts_task] skipped: already running")
         return
