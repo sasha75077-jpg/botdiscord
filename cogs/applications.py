@@ -1107,7 +1107,7 @@ class ApplicationsCog(commands.Cog):
                 print(f"[ApplicationsCog] mirror failed silently for site #{sid}")
                 return
             if local and st == "PENDING":
-                await self._post_panel_for_mirror(guild, local)
+                await self._post_panel_for_mirror(guild, local, app.get("target_channel_id"))
             return
         if not local.get("site_id") and sid:
             await execute("UPDATE applications SET site_id=? WHERE id=?", (sid, local["id"]))
@@ -1130,9 +1130,18 @@ class ApplicationsCog(commands.Cog):
                 await self._apply_site_decision(guild, local, st == "ACCEPTED",
                                                 app.get("decided_by"), app.get("admin_notes"))
 
-    async def _post_panel_for_mirror(self, guild: discord.Guild, local: dict):
+    async def _post_panel_for_mirror(self, guild: discord.Guild, local: dict, channel_id=None):
         app_id = local["id"]
-        ch = await get_log_channel(guild)
+        ch = None
+        if channel_id:
+            try:
+                candidate = guild.get_channel(int(channel_id)) or await self.bot.fetch_channel(int(channel_id))
+                if getattr(candidate, "guild", None) == guild:
+                    ch = candidate
+            except Exception:
+                ch = None
+        if ch is None:
+            ch = await get_log_channel(guild)
         if ch is None:
             return
         try:

@@ -237,12 +237,13 @@ export const KICK_LABELS: Record<string, string> = {
 
 // Applications API
 export const applicationsApi = {
+  availableGuilds: () => api.get('/guilds/applications/available-guilds'),
   list: (guildId: string, status?: string) =>
     api.get(`/guilds/${guildId}/applications`, { params: { status } }),
   get: (guildId: string, id: number) =>
     api.get(`/guilds/${guildId}/applications/${id}`),
-  create: (guildId: string, answers: Record<string, string>) =>
-    api.post(`/guilds/${guildId}/applications`, { answers }),
+  create: (guildId: string, answers: Record<string, string>, channelId?: string) =>
+    api.post(`/guilds/${guildId}/applications`, { answers, channel_id: channelId }),
   claim: (guildId: string, id: number) =>
     api.post(`/guilds/${guildId}/applications/${id}/claim`),
   decide: (guildId: string, id: number, accepted: boolean, reason?: string) =>

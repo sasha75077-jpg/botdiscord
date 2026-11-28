@@ -6,6 +6,8 @@ interface User {
   email?: string;
   discord_id?: string;
   username?: string;
+  global_name?: string | null;
+  avatar?: string | null;
   guild_id?: string;
   role: 'owner' | 'admin' | 'recruiter' | 'user' | 'stranger';
 }
@@ -59,6 +61,15 @@ export const useAuthStore = create<AuthState>()(
             }
             if (payload.role) {
               merged.user = { ...merged.user, role: payload.role };
+            }
+            if (payload.username !== undefined) {
+              merged.user = { ...merged.user, username: payload.username };
+            }
+            if (payload.global_name !== undefined) {
+              merged.user = { ...merged.user, global_name: payload.global_name };
+            }
+            if (payload.avatar !== undefined) {
+              merged.user = { ...merged.user, avatar: payload.avatar };
             }
           } catch {
             // Битый токен — пропускаем, его всё равно заменит refresh.

@@ -1,8 +1,85 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { guildsApi } from '@/lib/api';
+import { asArray, bonusApi, guildsApi } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
-import { Users, Wifi, Shield, FileText, CheckCircle, Clock, XCircle, Plus } from 'lucide-react';
+import {
+  Users, Wifi, Shield, FileText, CheckCircle, Clock, XCircle, Plus,
+  AlertTriangle, Banknote, CalendarDays,
+} from 'lucide-react';
+
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+
+function ruDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : iso || '—';
+}
+
+function formatLeft(ms: number): string {
+  if (ms <= 0) return 'неделя закрыта';
+  const days = Math.floor(ms / DAY);
+  const hours = Math.floor((ms % DAY) / HOUR);
+  const mins = Math.floor((ms % HOUR) / 60000);
+  const secs = Math.floor((ms % 60000) / 1000);
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return days > 0 ? `${days} д ${pad(hours)} ч ${pad(mins)} мин` : `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+}
+
+function WeekReminder({ week }: { week: any }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const deadline = Number(week?.deadline_ms || 0);
+  const left = deadline ? deadline - now : 0;
+  const urgency = !deadline || left <= 0 ? 'closed' : left < 7 * HOUR ? 'red' : left < DAY ? 'orange' : 'green';
+
+  const tone = {
+    green: 'border-green-300 bg-green-50 dark:bg-green-900/20 dark:border-green-800 text-green-800 dark:text-green-200',
+    orange: 'border-orange-400 bg-orange-50 dark:bg-orange-900/20 dark:border-orange-800 text-orange-800 dark:text-orange-200',
+    red: 'border-red-400 bg-red-50 dark:bg-red-900/20 dark:border-red-800 text-red-800 dark:text-red-200',
+    closed: 'border-gray-300 bg-gray-50 dark:bg-dark-800 text-gray-600 dark:text-gray-300',
+  }[urgency];
+
+  return (
+    <div className={`p-5 rounded-xl border-2 ${tone}`}>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="font-bold text-lg flex items-center gap-2">
+            {urgency === 'red' ? <AlertTriangle size={22} /> : urgency === 'orange' ? <Clock size={22} /> : <Banknote size={22} />}
+            {left <= 0 ? 'Приём премий за эту неделю закрыт' : 'Напоминание: подай премию до конца недели'}
+          </p>
+          <p className="text-sm mt-1">
+            Неделя {ruDate(week?.week_start)} — {ruDate(week?.week_end)} · дедлайн понедельник 07:00 МСК
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="text-xs uppercase tracking-wide opacity-70">Осталось</p>
+          <p className={`text-3xl font-bold tabular-nums ${urgency === 'red' ? 'animate-pulse' : ''}`}>
+            {formatLeft(left)}
+          </p>
+        </div>
+      </div>
+      {left > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm">
+            {urgency === 'red'
+              ? 'Осталось меньше 7 часов — успей отправить и принять премию.'
+              : urgency === 'orange'
+                ? 'Меньше суток — пора проверить контракты и подать отчёт.'
+                : 'Подай премию за контракты этой недели заранее.'}
+          </p>
+          <Link to="/reports" className="btn btn-primary text-sm flex items-center gap-2">
+            <CalendarDays size={16} /> Открыть премии
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function UserDashboard() {
   const { user } = useAuthStore();
@@ -13,6 +90,20 @@ export default function UserDashboard() {
     queryFn: async () => (await guildsApi.dashboard(guildId)).data,
     enabled: !!guildId,
   });
+
+  const { data: myReports } = useQuery({
+    queryKey: ['my-bonus-reports', guildId],
+    queryFn: async () => (await bonusApi.list(guildId)).data,
+    enabled: !!guildId,
+    staleTime: 30_000,
+  });
+
+  const week = data?.bonus_week;
+  const reports = asArray(myReports);
+  const weekReport = reports.find((r: any) =>
+    String(r.week_end || '') === String(week?.week_end || '')
+    && ['pending', 'approved'].includes(String(r.status))
+  );
 
   const my = data?.my_contracts || { total: 0, approved: 0, pending: 0, rejected: 0 };
   const recent: any[] = data?.my_recent || [];
@@ -49,6 +140,20 @@ export default function UserDashboard() {
         <p className="text-gray-500">Загрузка...</p>
       ) : (
         <>
+          <WeekReminder week={week} />
+
+          {weekReport && (
+            <div className="card flex flex-wrap items-center justify-between gap-3">
+              <p className="font-medium flex items-center gap-2">
+                <CheckCircle size={18} className="text-green-600 dark:text-green-400" />
+                Отчёт за неделю {ruDate(week?.week_start)} — {ruDate(week?.week_end)} уже подан
+              </p>
+              <p className="text-sm text-gray-500">
+                {weekReport.status === 'approved' ? 'Принят' : 'Ожидает принятия'} · сумма {Number(weekReport.amount || 0)}
+              </p>
+            </div>
+          )}
+
           <div>
             <h2 className="text-lg font-bold mb-3">Сервер</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

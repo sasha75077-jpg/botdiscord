@@ -103,8 +103,22 @@ auth.post('/discord/callback', async (c) => {
       return c.json({ error: 'Failed to get user info' }, 400)
     }
 
-    const userData = await userResponse.json<{ id: string }>()
+    const userData = await userResponse.json<{
+      id: string
+      username: string
+      global_name?: string | null
+      avatar: string | null
+    }>()
     const discordId = userData.id
+    // Профиль Discord нужен панели, чтобы показывать аватар и ник
+    // авторизовавшегося человека вместо хардкода «User».
+    const profile = {
+      username: userData.username || null,
+      global_name: userData.global_name || null,
+      avatar: userData.avatar
+        ? `https://cdn.discordapp.com/avatars/${discordId}/${userData.avatar}.png?size=128`
+        : null,
+    }
 
     // Get user guilds
     const guildsResponse = await fetch(`${c.env.DISCORD_API_ENDPOINT}/users/@me/guilds`, {
@@ -138,16 +152,11 @@ auth.post('/discord/callback', async (c) => {
 
       // Незнакомец: ни одного общего сервера -> гостевая сессия (только витрина)
       if (commonGuilds.length === 0) {
-        const accessToken = await createToken(
-          { user_type: 'discord', discord_id: discordId, guild_id: null, role: 'stranger' },
-          c.env.SECRET_KEY,
-          '1h'
-        )
-        const refreshToken = await createToken(
-          { user_type: 'discord', discord_id: discordId, guild_id: null, role: 'stranger' },
-          c.env.SECRET_KEY,
-          '7d'
-        )
+        const strangerPayload = {
+          user_type: 'discord', discord_id: discordId, guild_id: null, role: 'stranger', ...profile,
+        }
+        const accessToken = await createToken(strangerPayload, c.env.SECRET_KEY, '1h')
+        const refreshToken = await createToken(strangerPayload, c.env.SECRET_KEY, '7d')
         return c.json({ access_token: accessToken, refresh_token: refreshToken })
       }
 
@@ -162,27 +171,15 @@ auth.post('/discord/callback', async (c) => {
     const role = permission?.role || 'user'
 
     // Create JWT tokens
-    const accessToken = await createToken(
-      {
-        user_type: 'discord',
-        discord_id: discordId,
-        guild_id: targetGuildId,
-        role,
-      },
-      c.env.SECRET_KEY,
-      '1h'
-    )
-
-    const refreshToken = await createToken(
-      {
-        user_type: 'discord',
-        discord_id: discordId,
-        guild_id: targetGuildId,
-        role,
-      },
-      c.env.SECRET_KEY,
-      '7d'
-    )
+    const discordPayload = {
+      user_type: 'discord',
+      discord_id: discordId,
+      guild_id: targetGuildId,
+      role,
+      ...profile,
+    }
+    const accessToken = await createToken(discordPayload, c.env.SECRET_KEY, '1h')
+    const refreshToken = await createToken(discordPayload, c.env.SECRET_KEY, '7d')
 
     return c.json({
       access_token: accessToken,
@@ -294,17 +291,18 @@ auth.post('/refresh', async (c) => {
     }
 
     // Гость без сервера остается гостем
+    const profile = {
+      username: payload.username || null,
+      global_name: payload.global_name || null,
+      avatar: payload.avatar || null,
+    }
     if (!guildId) {
-      accessToken = await createToken(
-        { user_type: 'discord', discord_id: payload.discord_id, guild_id: null, role: 'stranger' },
-        c.env.SECRET_KEY,
-        '1h'
-      )
-      newRefreshToken = await createToken(
-        { user_type: 'discord', discord_id: payload.discord_id, guild_id: null, role: 'stranger' },
-        c.env.SECRET_KEY,
-        '7d'
-      )
+      const strangerPayload = {
+        user_type: 'discord', discord_id: payload.discord_id, guild_id: null,
+        role: 'stranger', ...profile,
+      }
+      accessToken = await createToken(strangerPayload, c.env.SECRET_KEY, '1h')
+      newRefreshToken = await createToken(strangerPayload, c.env.SECRET_KEY, '7d')
     } else {
       // Refresh role from DB
       const permission = await c.env.DB.prepare(
@@ -314,26 +312,15 @@ auth.post('/refresh', async (c) => {
 
       const role = permission?.role || 'user'
 
-      accessToken = await createToken(
-        {
-          user_type: 'discord',
-          discord_id: payload.discord_id,
-          guild_id: guildId,
-          role,
-        },
-        c.env.SECRET_KEY,
-        '1h'
-      )
-      newRefreshToken = await createToken(
-        {
-          user_type: 'discord',
-          discord_id: payload.discord_id,
-          guild_id: guildId,
-          role,
-        },
-        c.env.SECRET_KEY,
-        '7d'
-      )
+      const discordPayload = {
+        user_type: 'discord',
+        discord_id: payload.discord_id,
+        guild_id: guildId,
+        role,
+        ...profile,
+      }
+      accessToken = await createToken(discordPayload, c.env.SECRET_KEY, '1h')
+      newRefreshToken = await createToken(discordPayload, c.env.SECRET_KEY, '7d')
     }
   } else {
     return c.json({ error: 'Invalid token payload' }, 400)
@@ -395,16 +382,17 @@ auth.post('/switch', async (c) => {
 
   const role = permission?.role || 'user'
 
-  const accessToken = await createToken(
-    { user_type: 'discord', discord_id: discordId, guild_id, role },
-    c.env.SECRET_KEY,
-    '1h'
-  )
-  const refreshToken = await createToken(
-    { user_type: 'discord', discord_id: discordId, guild_id, role },
-    c.env.SECRET_KEY,
-    '7d'
-  )
+  const discordPayload = {
+    user_type: 'discord',
+    discord_id: discordId,
+    guild_id,
+    role,
+    username: payload.username || null,
+    global_name: payload.global_name || null,
+    avatar: payload.avatar || null,
+  }
+  const accessToken = await createToken(discordPayload, c.env.SECRET_KEY, '1h')
+  const refreshToken = await createToken(discordPayload, c.env.SECRET_KEY, '7d')
 
   return c.json({ access_token: accessToken, refresh_token: refreshToken })
 })

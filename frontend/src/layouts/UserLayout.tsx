@@ -24,6 +24,8 @@ export default function UserLayout({ children }: Props) {
   const location = useLocation();
   const { user, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const showAvatar = !!user?.avatar && !avatarFailed;
 
   const navigation = [
     { name: 'Дашборд', href: '/', icon: LayoutDashboard },
@@ -62,12 +64,24 @@ export default function UserLayout({ children }: Props) {
 
           <div className="p-4 border-b border-gray-200 dark:border-dark-700">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-primary-600 flex items-center justify-center text-white font-bold">
-                U
+              {showAvatar ? (
+                <img
+                  src={user!.avatar!}
+                  alt=""
+                  className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+                  onError={() => setAvatarFailed(true)}
+                />
+              ) : null}
+              <div
+                className={`w-10 h-10 rounded-full bg-primary-600 flex items-center justify-center text-white font-bold ${showAvatar ? 'hidden' : ''}`}
+              >
+                {(user?.global_name || user?.username || 'U')[0].toUpperCase()}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="font-medium truncate">User</p>
-                <p className="text-xs text-gray-500 dark:text-gray-400">Пользователь</p>
+                <p className="font-medium truncate">{user?.global_name || user?.username || 'User'}</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                  {user?.username ? `@${user.username}` : 'Пользователь'}
+                </p>
               </div>
             </div>
           </div>

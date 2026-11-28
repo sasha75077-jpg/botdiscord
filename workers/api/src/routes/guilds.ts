@@ -6,6 +6,22 @@ import { LOG_CHANNEL_SETTING_KEYS } from './_log'
 
 const guilds = new Hono<{ Bindings: Env }>()
 
+// Активная неделя премий по МСК. До понедельника 07:00 МСК неделя ещё
+// открыта, поэтому в понедельник early morning считаем прошлую неделю.
+function activeBonusWeek(): { week_start: string; week_end: string; deadline_ms: number; locked: boolean } {
+  const shifted = new Date(Date.now() + 3 * 3600000)
+  let day = (shifted.getUTCDay() + 6) % 7
+  if (day === 0 && shifted.getUTCHours() < 7) day = 7 // понедельник до 07:00 -> прошлая неделя
+  const mon = new Date(Date.UTC(
+    shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate() - day
+  ))
+  const sun = new Date(mon.getTime() + 6 * 86400000)
+  const weekStart = mon.toISOString().slice(0, 10)
+  const weekEnd = sun.toISOString().slice(0, 10)
+  const deadline = Date.parse(`${weekEnd}T00:00:00Z`) + 28 * 3600000
+  return { week_start: weekStart, week_end: weekEnd, deadline_ms: deadline, locked: Date.now() > deadline }
+}
+
 // GET /guilds/
 guilds.get('/', async (c) => {
   if (!(await requireAuth(c, c.env))) return c.json({ error: 'Forbidden' }, 403)
@@ -338,6 +354,12 @@ guilds.get('/:guildId/dashboard', async (c) => {
     if (r.status in myContracts) myContracts[r.status] = r.c
   }
 
+  // Профиль: итоги за всё время (без фильтра по неделям).
+  const allTimeBonus = await c.env.DB.prepare(
+    `SELECT COALESCE(SUM(amount), 0) as s, COUNT(*) as c FROM bonus_reports
+     WHERE guild_id = ? AND recipient_discord_id = ? AND status = 'approved'`
+  ).bind(guildId, discordId).first<{ s: number; c: number }>()
+
   const recent = await c.env.DB.prepare(
     'SELECT id, contract_type, price, status, created_at FROM contracts WHERE guild_id = ? AND discord_id = ? ORDER BY created_at DESC LIMIT 5'
   ).bind(guildId, discordId).all()
@@ -548,6 +570,10 @@ guilds.get('/:guildId/dashboard', async (c) => {
     admins,
     recruiters,
     my_contracts: myContracts,
+    my_contracts_completed_all_time: myContracts.approved || 0,
+    my_bonus_total_all_time: allTimeBonus?.s || 0,
+    my_bonus_reports_all_time: allTimeBonus?.c || 0,
+    bonus_week: activeBonusWeek(),
     my_recent: recent.results,
     my_rank: myRank,
     progress,

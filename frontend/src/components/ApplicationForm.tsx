@@ -5,6 +5,7 @@ import { applicationsApi, guildsApi } from '@/lib/api';
 
 interface ApplicationFormProps {
   guildId: string;
+  channelId?: string;
   onSuccess?: () => void;
 }
 
@@ -22,7 +23,7 @@ export const DEFAULT_QUESTIONS: Question[] = [
   { id: 'reason', label: 'Почему хотите вступить', required: true, min: 20 },
 ];
 
-export default function ApplicationForm({ guildId, onSuccess }: ApplicationFormProps) {
+export default function ApplicationForm({ guildId, channelId, onSuccess }: ApplicationFormProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
@@ -50,7 +51,7 @@ export default function ApplicationForm({ guildId, onSuccess }: ApplicationFormP
     setLoading(true);
 
     try {
-      await applicationsApi.create(guildId, answers);
+      await applicationsApi.create(guildId, answers, channelId);
       setSuccess(true);
       setAnswers({});
       if (onSuccess) onSuccess();

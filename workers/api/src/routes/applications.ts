@@ -34,6 +34,80 @@ function roleOf(u: JwtUser | null): string {
   return u.role || 'user'
 }
 
+// GET /guilds/applications/available-guilds - серверы бота, где есть вошедший
+// человек, и каналы, куда можно подать заявку. Позволяет не вбивать ID вручную:
+// бот сам проверяет состав через Discord API и предлагает выбор.
+apps.get('/applications/available-guilds', async (c) => {
+  const u = await me(c, c.env)
+  if (!u || !u.discord_id || u.user_type === 'stranger') {
+    return c.json({ error: 'Нужен Discord-вход' }, 403)
+  }
+  const guildRows = await c.env.DB.prepare(
+    'SELECT guild_id, name FROM guilds WHERE is_active = 1 ORDER BY joined_at ASC'
+  ).all<{ guild_id: string; name: string }>()
+
+  const result: Array<{
+    id: string; name: string; icon_url: string | null;
+    channels: Array<{ id: string; name: string }>; family_channel_ids: string[];
+  }> = []
+
+  for (const g of guildRows.results) {
+    const headers = { Authorization: `Bot ${c.env.DISCORD_BOT_TOKEN}` }
+    // Участник ли человек на этом сервере — решает Discord, а не локальная БД.
+    let memberOk = false
+    try {
+      const mr = await fetch(
+        `${c.env.DISCORD_API_ENDPOINT}/guilds/${g.guild_id}/members/${u.discord_id}`,
+        { headers }
+      )
+      memberOk = mr.ok
+    } catch { /* ignore */ }
+    if (!memberOk) continue
+
+    let name = g.name
+    let icon: string | null = null
+    try {
+      const gr = await fetch(`${c.env.DISCORD_API_ENDPOINT}/guilds/${g.guild_id}`, { headers })
+      if (gr.ok) {
+        const gj = await gr.json<{ name?: string; icon?: string | null }>()
+        name = gj.name || name
+        icon = gj.icon
+          ? `https://cdn.discordapp.com/icons/${g.guild_id}/${gj.icon}.png?size=64`
+          : null
+      }
+    } catch { /* ignore */ }
+
+    let channels: Array<{ id: string; name: string }> = []
+    try {
+      const cr = await fetch(`${c.env.DISCORD_API_ENDPOINT}/guilds/${g.guild_id}/channels`, { headers })
+      if (cr.ok) {
+        const raw = await cr.json<Array<{ id: string; name: string; type: number }>>()
+        channels = raw
+          .filter((ch) => ch.type === 0 || ch.type === 5)
+          .map((ch) => ({ id: ch.id, name: ch.name }))
+      }
+    } catch { /* ignore */ }
+
+    let familyChannelIds: string[] = []
+    try {
+      const pr = await c.env.DB.prepare(
+        "SELECT channel_id FROM panel_tasks WHERE guild_id = ? AND panel_type = 'family' AND status = 'done'"
+      ).bind(g.guild_id).all<{ channel_id: string }>()
+      familyChannelIds = pr.results.map((r) => r.channel_id)
+    } catch { /* ignore */ }
+
+    result.push({
+      id: g.guild_id,
+      name,
+      icon_url: icon,
+      channels,
+      family_channel_ids: familyChannelIds,
+    })
+  }
+
+  return c.json({ guilds: result })
+})
+
 // Обогатить discord_id username/avatar через Discord API (бот-токен)
 async function enrich(env: Env, discordId: string | null): Promise<{ id: string | null; username: string | null; avatar: string | null }> {
   if (!discordId) return { id: null, username: null, avatar: null }
@@ -169,8 +243,22 @@ apps.post('/:guildId/applications', async (c) => {
     if (accepted) return c.json({ error: 'Твоя заявка уже принята - ты в семье' }, 403)
   }
 
-  const body = await c.req.json<{ answers?: Record<string, string> }>()
+  const body = await c.req.json<{ answers?: Record<string, string>; channel_id?: string }>()
   const answers = body.answers || {}
+  // Канал выбирает подающий, если бот размещён на нескольких серверах.
+  // Проверяем, что это действительно текстовый канал выбранного сервера.
+  let targetChannelId: string | null = null
+  if (body.channel_id && /^\d{10,20}$/.test(body.channel_id)) {
+    try {
+      const cr = await fetch(`${c.env.DISCORD_API_ENDPOINT}/channels/${body.channel_id}`, {
+        headers: { Authorization: `Bot ${c.env.DISCORD_BOT_TOKEN}` },
+      })
+      if (cr.ok) {
+        const ch = await cr.json<{ id: string; guild_id?: string; type?: number }>()
+        if (ch.guild_id === guildId && (ch.type === 0 || ch.type === 5)) targetChannelId = ch.id
+      }
+    } catch { /* ignore */ }
+  }
 
   // Обязательные вопросы из настроек (по умолчанию - 4 базовых)
   const srow = await c.env.DB.prepare(
@@ -202,8 +290,8 @@ apps.post('/:guildId/applications', async (c) => {
 
   const externalId = crypto.randomUUID()
   const res = await c.env.DB.prepare(
-    'INSERT INTO applications (external_id, guild_id, discord_id, status, answers) VALUES (?, ?, ?, ?, ?)'
-  ).bind(externalId, guildId, u.discord_id, 'pending', JSON.stringify(answers)).run()
+    'INSERT INTO applications (external_id, guild_id, discord_id, status, answers, target_channel_id) VALUES (?, ?, ?, ?, ?, ?)'
+  ).bind(externalId, guildId, u.discord_id, 'pending', JSON.stringify(answers), targetChannelId).run()
   const row: any = await c.env.DB.prepare('SELECT * FROM applications WHERE id = ?')
     .bind(res.meta.last_row_id).first()
   return c.json(await withPeople(c.env, row))
