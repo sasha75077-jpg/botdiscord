@@ -1157,7 +1157,16 @@ class ApplicationsCog(commands.Cog):
         embed.add_field(name="Discord", value=f"<@{local['discord_user_id']}>", inline=False)
         embed.set_footer(text=f"{APP_TAG} app_id={app_id}")
         pings = await recruiter_pings(str(guild.id))
-        panel_msg = await ch.send(content=pings, embed=embed, view=ApplicationView(self, app_id))
+        try:
+            panel_msg = await ch.send(content=pings, embed=embed, view=ApplicationView(self, app_id))
+        except Exception as e:
+            # Выбранный каналом может оказаться недоступен боту — не теряем заявку.
+            print(f"[ApplicationsCog] target channel {getattr(ch, 'id', '?')} unavailable: {e}")
+            fallback = await get_log_channel(guild)
+            if fallback is None or fallback.id == getattr(ch, "id", None):
+                return
+            ch = fallback
+            panel_msg = await ch.send(content=pings, embed=embed, view=ApplicationView(self, app_id))
         thread = await panel_msg.create_thread(
             name=f"Заявка {app_id[:8]}", auto_archive_duration=1440,
             reason=f"Чат по заявке {app_id} (с сайта)",
