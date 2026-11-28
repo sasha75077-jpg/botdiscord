@@ -360,6 +360,18 @@ guilds.get('/:guildId/dashboard', async (c) => {
      WHERE guild_id = ? AND recipient_discord_id = ? AND status = 'approved'`
   ).bind(guildId, discordId).first<{ s: number; c: number }>()
 
+  const byTypeRows = await c.env.DB.prepare(
+    `SELECT contract_type, COUNT(*) as c FROM contracts
+     WHERE guild_id = ? AND discord_id = ? AND status = 'approved'
+     GROUP BY contract_type ORDER BY c DESC`
+  ).bind(guildId, discordId).all<{ contract_type: string; c: number }>()
+
+  const acceptedContracts = await c.env.DB.prepare(
+    `SELECT id, contract_type, price, created_at FROM contracts
+     WHERE guild_id = ? AND discord_id = ? AND status = 'approved'
+     ORDER BY created_at DESC LIMIT 300`
+  ).bind(guildId, discordId).all()
+
   const recent = await c.env.DB.prepare(
     'SELECT id, contract_type, price, status, created_at FROM contracts WHERE guild_id = ? AND discord_id = ? ORDER BY created_at DESC LIMIT 5'
   ).bind(guildId, discordId).all()
@@ -571,6 +583,8 @@ guilds.get('/:guildId/dashboard', async (c) => {
     recruiters,
     my_contracts: myContracts,
     my_contracts_completed_all_time: myContracts.approved || 0,
+    my_contracts_by_type_all_time: byTypeRows.results,
+    my_accepted_contracts_all_time: acceptedContracts.results,
     my_bonus_total_all_time: allTimeBonus?.s || 0,
     my_bonus_reports_all_time: allTimeBonus?.c || 0,
     bonus_week: activeBonusWeek(),

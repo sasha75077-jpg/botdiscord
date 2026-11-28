@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { usersApi, guildsApi } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
@@ -53,6 +54,9 @@ export default function ProfilePage() {
   const my = data?.my_contracts || { total: 0, approved: 0, pending: 0, rejected: 0 };
   const progress = data?.progress;
   const completedAllTime = data?.my_contracts_completed_all_time ?? my.approved ?? 0;
+  const byType: Array<{ contract_type: string; c: number }> = data?.my_contracts_by_type_all_time || [];
+  const accepted: Array<{ id: number; contract_type: string; price?: number; created_at: string }> =
+    data?.my_accepted_contracts_all_time || [];
   const bonusAllTime = data?.my_bonus_total_all_time ?? 0;
   const bonusReports = data?.my_bonus_reports_all_time ?? 0;
 
@@ -163,12 +167,70 @@ export default function ProfilePage() {
       )}
 
       {tab === 'contracts' && (
-        <div className="card bg-gradient-to-br from-green-50 to-white dark:from-green-900/20 dark:to-dark-800 border-green-200 dark:border-green-800">
-          <p className="font-semibold flex items-center gap-2 text-gray-700 dark:text-gray-200">
-            <ClipboardList size={18} /> Всего выполненных контрактов
-          </p>
-          <p className="text-5xl font-bold text-green-700 dark:text-green-300 mt-3">{money(completedAllTime)}</p>
-          <p className="text-sm text-gray-500 mt-2">Принятых контрактов за всё время. Ожидающие и отклонённые не учитываются.</p>
+        <div className="space-y-6">
+          <div className="card bg-gradient-to-br from-green-50 to-white dark:from-green-900/20 dark:to-dark-800 border-green-200 dark:border-green-800">
+            <p className="font-semibold flex items-center gap-2 text-gray-700 dark:text-gray-200">
+              <ClipboardList size={18} /> Всего принятых контрактов
+            </p>
+            <p className="text-5xl font-bold text-green-700 dark:text-green-300 mt-3">{money(completedAllTime)}</p>
+            <p className="text-sm text-gray-500 mt-2">За всё время. Ожидающие и отклонённые не учитываются.</p>
+          </div>
+
+          <div className="card">
+            <h2 className="text-xl font-bold mb-3">Разбивка по типам</h2>
+            {byType.length === 0 ? (
+              <p className="text-gray-500 text-sm">Принятых контрактов пока нет.</p>
+            ) : (
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                {byType.map((row) => {
+                  const pct = completedAllTime > 0
+                    ? Math.round((row.c / completedAllTime) * 100) : 0;
+                  return (
+                    <div key={row.contract_type} className="p-4 rounded-lg bg-gray-50 dark:bg-dark-700">
+                      <p className="text-sm text-gray-600 dark:text-gray-400 truncate" title={row.contract_type}>
+                        {row.contract_type || '—'}
+                      </p>
+                      <p className="text-2xl font-bold mt-1">{money(row.c)}</p>
+                      <div className="h-2 bg-gray-200 dark:bg-dark-600 rounded-full overflow-hidden mt-2">
+                        <div className="h-full bg-green-500 rounded-full" style={{ width: `${pct}%` }} />
+                      </div>
+                      <p className="text-xs text-gray-500 mt-1">{pct}% от всех принятых</p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-xl font-bold">Все принятые контракты</h2>
+              <Link to="/contracts" className="text-sm text-primary-600 dark:text-primary-400 hover:underline">
+                Все контракты →
+              </Link>
+            </div>
+            {accepted.length === 0 ? (
+              <p className="text-gray-500 text-sm">Пока пусто.</p>
+            ) : (
+              <div className="space-y-2">
+                {accepted.map((ct) => (
+                  <Link key={ct.id} to={`/contracts/${ct.id}`} className="block">
+                    <div className="flex items-center justify-between gap-3 p-3 bg-gray-50 dark:bg-dark-700 rounded-lg hover:bg-gray-100 dark:hover:bg-dark-600">
+                      <p className="font-medium truncate">
+                        #{ct.id} • {ct.contract_type}{ct.price ? ` • ${money(ct.price)}` : ''}
+                      </p>
+                      <span className="text-xs text-gray-500 flex-shrink-0">
+                        {(ct.created_at || '').slice(0, 10)}
+                      </span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+            {accepted.length >= 300 && (
+              <p className="text-xs text-gray-500 mt-3">Показаны последние 300 контрактов.</p>
+            )}
+          </div>
         </div>
       )}
 
