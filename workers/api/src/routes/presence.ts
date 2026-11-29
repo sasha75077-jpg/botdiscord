@@ -21,12 +21,24 @@ presence.post('/:guildId/presence/ping', async (c) => {
   const discordId = who.discord_id || (who.role === 'owner' ? 'owner' : '')
   if (!discordId) return c.json({ error: 'Forbidden' }, 403)
 
-  await c.env.DB.prepare(
-    `INSERT INTO user_presence (guild_id, discord_id, last_seen, last_role)
-     VALUES (?, ?, CURRENT_TIMESTAMP, ?)
-     ON CONFLICT(guild_id, discord_id) DO UPDATE SET
-       last_seen = CURRENT_TIMESTAMP, last_role = excluded.last_role`
-  ).bind(guildId, discordId, who.role).run()
+  // Онлайн держится 120 сек, а фронт пингует каждые 45 — писать в D1 на
+  // каждый пинг незачем: это быстро съедает дневной лимит строк.
+  const existing = await c.env.DB.prepare(
+    'SELECT last_seen, last_role FROM user_presence WHERE guild_id = ? AND discord_id = ?'
+  ).bind(guildId, discordId).first<{ last_seen: string; last_role: string }>()
+  if (existing && existing.last_role === who.role &&
+      Date.now() - seenMs(existing.last_seen) < 60_000) {
+    return c.json({ ok: true })
+  }
+
+  try {
+    await c.env.DB.prepare(
+      `INSERT INTO user_presence (guild_id, discord_id, last_seen, last_role)
+       VALUES (?, ?, CURRENT_TIMESTAMP, ?)
+       ON CONFLICT(guild_id, discord_id) DO UPDATE SET
+         last_seen = CURRENT_TIMESTAMP, last_role = excluded.last_role`
+    ).bind(guildId, discordId, who.role).run()
+  } catch { /* лимит D1 не должен ломать сам факт просмотра панели */ }
 
   return c.json({ ok: true })
 })

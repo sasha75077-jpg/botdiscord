@@ -38,13 +38,6 @@ function isAdmin(role: string): boolean {
   return role === 'owner' || role === 'bot' || role === 'admin'
 }
 
-// Неделя закрывается в понедельник 07:00 МСК (воскресенье 00:00 UTC + 28 ч)
-function weekLocked(weekEnd: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.exec(weekEnd || '')) return false
-  const deadline = Date.parse(`${weekEnd}T00:00:00Z`) + 28 * 3600000
-  return Date.now() > deadline
-}
-
 function ruDate(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '')
   return m ? `${m[3]}.${m[2]}.${m[1]}` : iso || ''
@@ -395,9 +388,8 @@ bonus.put('/:guildId/bonus/:id/approve', async (c) => {
   ).bind(id, guildId).first()
   if (!row) return c.json({ error: 'Not found' }, 404)
   if (row.status !== 'pending') return c.json({ error: 'Уже обработана' }, 409)
-  if (weekLocked(row.week_end)) {
-    return c.json({ error: 'Неделя закрыта: после понедельника принимать нельзя' }, 403)
-  }
+  // Закрытие недели мешает только подаче, но не разбору уже поданных заявок:
+  // иначе старые pending висят вечно и их нельзя ни принять, ни отклонить.
 
   // Сумма = полный расчет как в боте (контракты + надбавки за ранг)
   const calc = await calcBonus(c.env, guildId, row.recipient_discord_id, row.week_start, row.week_end)
@@ -453,9 +445,7 @@ bonus.put('/:guildId/bonus/:id/reject', async (c) => {
   ).bind(id, guildId).first()
   if (!row) return c.json({ error: 'Not found' }, 404)
   if (row.status !== 'pending') return c.json({ error: 'Уже обработана' }, 409)
-  if (weekLocked(row.week_end)) {
-    return c.json({ error: 'Неделя закрыта: после понедельника решать нельзя' }, 403)
-  }
+  // Старые заявки тоже можно отклонить — иначе они остаются pending навсегда.
 
   const reason = String(body.reason || '').trim() || String(row.reason || '')
   await c.env.DB.prepare(

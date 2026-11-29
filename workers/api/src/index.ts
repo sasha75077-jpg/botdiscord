@@ -35,6 +35,16 @@ export interface Env {
 
 const app = new Hono<{ Bindings: Env }>()
 
+// Без этого Hono отдаёт текстовый "Internal Server Error", и фронт показывает
+// безликое «Ошибка решения» вместо реальной причины (например, лимита D1).
+app.onError((err, c) => {
+  const message = String((err as any)?.message || 'Internal Server Error')
+  if (/free tier daily row write limit/i.test(message)) {
+    return c.json({ error: 'D1: дневной лимит записи исчерпан. Повтори после 00:00 UTC или обнови тариф.' }, 503)
+  }
+  return c.json({ error: message.slice(0, 300) }, 500)
+})
+
 // CORS
 app.use('*', cors({
   origin: ['https://sasha75077-jpg.github.io', 'https://melancholia-panel.sasha75077.workers.dev', 'https://botdiscord-87a.pages.dev', 'http://localhost:5173'],

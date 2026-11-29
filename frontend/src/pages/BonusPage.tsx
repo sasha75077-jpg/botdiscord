@@ -597,26 +597,22 @@ export default function BonusPage() {
                                 </button>
                               )}
                               {r?.status === 'pending' && (
-                                reportLocked ? (
-                                  <span className="text-xs text-gray-500">Неделя закрыта</span>
-                                ) : (
-                                  <>
-                                    <button
-                                      onClick={() => decide.mutate({ id: r.id, accepted: true })}
-                                      disabled={decide.isPending}
-                                      className="btn btn-primary text-xs flex items-center gap-1"
-                                    >
-                                      <CheckCircle size={13} /> Принять
-                                    </button>
-                                    <button
-                                      onClick={() => decide.mutate({ id: r.id, accepted: false, reason: rejectReason.trim() || undefined })}
-                                      disabled={decide.isPending}
-                                      className="btn btn-secondary text-xs flex items-center gap-1"
-                                    >
-                                      <XCircle size={13} /> Отклонить
-                                    </button>
-                                  </>
-                                )
+                                <>
+                                  <button
+                                    onClick={() => decide.mutate({ id: r.id, accepted: true })}
+                                    disabled={decide.isPending}
+                                    className="btn btn-primary text-xs flex items-center gap-1"
+                                  >
+                                    <CheckCircle size={13} /> Принять
+                                  </button>
+                                  <button
+                                    onClick={() => decide.mutate({ id: r.id, accepted: false, reason: rejectReason.trim() || undefined })}
+                                    disabled={decide.isPending}
+                                    className="btn btn-secondary text-xs flex items-center gap-1"
+                                  >
+                                    <XCircle size={13} /> Отклонить
+                                  </button>
+                                </>
                               )}
                               {r?.status === 'approved' && (
                                 <span className="text-xs text-green-600 dark:text-green-400">Выплачена</span>
@@ -694,18 +690,12 @@ export default function BonusPage() {
                 )}
                 {canManage && r.status === 'pending' && (
                   <div className="flex gap-2 mt-3">
-                    {reportLocked ? (
-                      <p className="text-sm text-gray-500">Неделя закрыта — решать нельзя.</p>
-                    ) : (
-                      <>
-                        <button onClick={() => decide.mutate({ id: r.id, accepted: true })} className="btn btn-primary text-sm flex items-center gap-2">
-                          <CheckCircle size={16} /> Принять
-                        </button>
-                        <button onClick={() => decide.mutate({ id: r.id, accepted: false, reason: rejectReason.trim() || undefined })} className="btn btn-secondary text-sm flex items-center gap-2">
-                          <XCircle size={16} /> Отклонить
-                        </button>
-                      </>
-                    )}
+                    <button onClick={() => decide.mutate({ id: r.id, accepted: true })} className="btn btn-primary text-sm flex items-center gap-2">
+                      <CheckCircle size={16} /> Принять
+                    </button>
+                    <button onClick={() => decide.mutate({ id: r.id, accepted: false, reason: rejectReason.trim() || undefined })} className="btn btn-secondary text-sm flex items-center gap-2">
+                      <XCircle size={16} /> Отклонить
+                    </button>
                   </div>
                 )}
               </div>
