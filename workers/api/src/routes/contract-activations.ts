@@ -14,6 +14,7 @@ import {
   cooldownSeconds,
   cooldownUntil,
   remainingSeconds,
+  isActivatable,
 } from '../contract-activation'
 import { CONTRACT_TYPE_LABELS } from '../contract-details'
 
@@ -21,7 +22,7 @@ export { ACTIVATION_SETTING_KEYS }
 
 const activations = new Hono<{ Bindings: Env }>()
 
-const CONTRACT_TYPES = Object.keys(CONTRACT_TYPE_LABELS)
+const CONTRACT_TYPES = Object.keys(CONTRACT_TYPE_LABELS).filter(isActivatable)
 
 function label(type: string): string {
   return CONTRACT_TYPE_LABELS[type] || type
@@ -148,8 +149,29 @@ async function notifyCompleted(env: Env, guildId: string, row: any): Promise<boo
   if (row.scope === 'personal') {
     return row.discord_id ? sendDiscordDm(env, String(row.discord_id), payload) : false
   }
-  const channelId = (await getSetting(env, guildId, SET_ACTIVATION_CHANNEL)).trim() ||
-    (await getSetting(env, guildId, SET_CD_CHANNEL)).trim()
+  const channelId = (await getSetting(env, guildId, SET_CD_CHANNEL)).trim() ||
+    (await getSetting(env, guildId, SET_ACTIVATION_CHANNEL)).trim()
+  const roleId = (await getSetting(env, guildId, SET_CD_ROLE)).trim()
+  if (roleId && /^\d+$/.test(roleId)) payload.content = `<@&${roleId}>`
+  return sendDiscordChannel(env, channelId, payload)
+}
+
+/** Сообщение об окончании КД (или ручном сбросе) с пингом role ending. */
+async function notifyCooldownDone(env: Env, guildId: string, row: any): Promise<boolean> {
+  const title = label(row.contract_type)
+  const payload = embedPayload({
+    title: `✅ КД завершён: ${title}`,
+    description: 'Откат закончен. Контракт убран из списка активных и откатов.',
+    color: 0x2ECC71,
+    fields: [{ name: 'Тип', value: title, inline: true }],
+  })
+  if (row.scope === 'personal') {
+    return row.discord_id ? sendDiscordDm(env, String(row.discord_id), payload) : false
+  }
+  const channelId = (await getSetting(env, guildId, SET_CD_CHANNEL)).trim() ||
+    (await getSetting(env, guildId, SET_ACTIVATION_CHANNEL)).trim()
+  const roleId = (await getSetting(env, guildId, SET_CD_ROLE)).trim()
+  if (roleId && /^\d+$/.test(roleId)) payload.content = `<@&${roleId}>`
   return sendDiscordChannel(env, channelId, payload)
 }
 
@@ -206,8 +228,12 @@ activations.get('/:guildId/contract-activations', async (c) => {
   ).bind(...(status ? [guildId, status] : [guildId])).all<Row>()
 
   const mine = who.role === 'user' || who.role === 'recruiter'
+  const now = Date.now()
   const items = (rows.results || [])
-    .filter((r) => !mine || r.scope === 'government' || r.discord_id === who.discord_id)
+    // Завершённые контракты с прошедшим/сброшенным КД больше не показываем.
+    .filter((r) => r.status === 'active' || (r.cooldown_until && Date.parse(r.cooldown_until) > now))
+    // Обычный участник видит только свои личные контракты.
+    .filter((r) => !mine || (r.scope === 'personal' && r.discord_id === who.discord_id))
     .map(shape)
 
   return c.json({ activations: items, config: publicConfig() })
@@ -256,12 +282,15 @@ activations.post('/:guildId/contract-activations/activate', async (c) => {
   if (!CONTRACT_TYPES.includes(contractType)) return c.json({ error: 'Неизвестный тип контракта' }, 400)
 
   const scope = activationScope(contractType)
-  let discordId: string | null = body?.discord_id ? String(body.discord_id) : null
-  if (scope === 'personal' && !discordId) discordId = who?.discord_id || (await getAuth(c, c.env))?.discord_id || null
+  const caller = who || await getAuth(c, c.env)
+  // Личный контракт всегда привязан к тому, кто его активировал.
+  // discord_id из тела принимаем только от бота (он передаёт ID нажавшего).
+  let discordId: string | null = scope === 'personal'
+    ? (caller?.isBot && body?.discord_id ? String(body.discord_id) : caller?.discord_id || null)
+    : null
   if (scope === 'personal' && !/^\d+$/.test(discordId || '')) {
-    return c.json({ error: 'Укажите discord_id владельца личного контракта' }, 400)
+    return c.json({ error: 'Не удалось определить пользователя контракта' }, 400)
   }
-  if (scope === 'government') discordId = null
 
   const existing = await c.env.DB.prepare(
     `SELECT id FROM contract_activations
@@ -272,15 +301,14 @@ activations.post('/:guildId/contract-activations/activate', async (c) => {
 
   if (existing) return c.json({ error: 'Этот контракт уже активен', id: existing.id }, 409)
 
-  const actor = who?.discord_id || (await getAuth(c, c.env))?.discord_id || 'system'
+  const actor = discordId || 'system'
   const nowIso = new Date().toISOString()
   const result = await c.env.DB.prepare(
     `INSERT INTO contract_activations
-       (guild_id, contract_type, scope, discord_id, status, activated_at, activated_by, note, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`
+       (guild_id, contract_type, scope, discord_id, status, activated_at, activated_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)`
   ).bind(
-    guildId, contractType, scope, discordId, nowIso, String(actor), body?.note ? String(body.note).slice(0, 500) : null,
-    nowIso, nowIso,
+    guildId, contractType, scope, discordId, nowIso, String(actor), nowIso, nowIso,
   ).run()
 
   const id = Number(result.meta?.last_row_id || 0)
@@ -313,11 +341,12 @@ activations.post('/:guildId/contract-activations/complete', async (c) => {
 
   const body = await c.req.json<any>().catch(() => ({}))
   const caller = who || await getAuth(c, c.env)
+  const actorId = caller?.isBot && body?.discord_id ? String(body.discord_id) : caller?.discord_id
   let row: Row | null = null
   if (body?.id) row = await readRow(c.env, guildId, Number(body.id))
   if (!row && body?.contract_type) {
     const type = String(body.contract_type)
-    const targetUser = body.discord_id ? String(body.discord_id) : caller?.discord_id || null
+    const targetUser = actorId || null
     row = await c.env.DB.prepare(
       `SELECT * FROM contract_activations
         WHERE guild_id = ? AND contract_type = ? AND status = 'active'
@@ -326,7 +355,11 @@ activations.post('/:guildId/contract-activations/complete', async (c) => {
     ).bind(...(targetUser ? [guildId, type, targetUser] : [guildId, type])).first<Row>()
   }
   if (!row) return c.json({ error: 'Активная запись не найдена' }, 404)
-  if (!ok && row.discord_id !== caller?.discord_id) return c.json({ error: 'Forbidden' }, 403)
+  // Личный контракт завершает только тот, кто его активировал.
+  if (row.scope === 'personal' && row.discord_id !== actorId) {
+    return c.json({ error: 'Личный контракт может завершить только активировавший его игрок' }, 403)
+  }
+  if (row.scope !== 'personal' && !ok) return c.json({ error: 'Forbidden' }, 403)
 
   const nowIso = new Date().toISOString()
   const until = cooldownUntil(row.contract_type, nowIso)
@@ -335,7 +368,7 @@ activations.post('/:guildId/contract-activations/complete', async (c) => {
        SET status = 'completed', completed_at = ?, completed_by = ?, cooldown_until = ?,
            notified_done = 0, updated_at = ?
      WHERE id = ?`
-  ).bind(nowIso, String(caller?.discord_id || 'system'), until, nowIso, row.id).run()
+  ).bind(nowIso, String(actorId || 'system'), until, nowIso, row.id).run()
 
   const updated = await readRow(c.env, guildId, row.id)
   await writeActionLog(c.env, guildId, {
@@ -364,23 +397,64 @@ activations.post('/:guildId/contract-activations/remind', async (c) => {
   return c.json({ notified })
 })
 
-// POST /guilds/:guildId/contract-activations/reset — сброс КД (только админ/owner/бот)
-activations.post('/:guildId/contract-activations/reset', async (c) => {
+// Общее правило: личный КД меняет только активировавший, гос — админ/owner/бот.
+async function canChangeCooldown(c: any, env: Env, row: Row, body: any): Promise<boolean> {
+  const who = await getAuth(c, env)
+  if (!who) return false
+  const actorId = who.isBot && body?.discord_id ? String(body.discord_id) : who.discord_id
+  if (row.scope === 'personal') return row.discord_id === actorId
+  return who.isBot || who.role === 'owner' || who.role === 'admin'
+}
+
+// POST .../edit-cooldown — изменить оставшееся КД по часам и минутам
+activations.post('/:guildId/contract-activations/edit-cooldown', async (c) => {
   const guildId = c.req.param('guildId')!
-  if (!(await canManage(c, c.env, guildId)).ok) return c.json({ error: 'Forbidden' }, 403)
   const body = await c.req.json<any>().catch(() => ({}))
   const row = await readRow(c.env, guildId, Number(body?.id))
   if (!row) return c.json({ error: 'Запись не найдена' }, 404)
+  if (!(await canChangeCooldown(c, c.env, row, body))) {
+    return c.json({ error: 'Менять это КД может только активировавший его игрок' }, 403)
+  }
+  const hours = Number(body?.hours ?? 0)
+  const minutes = Number(body?.minutes ?? 0)
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes) || hours < 0 || minutes < 0 || (hours === 0 && minutes === 0)) {
+    return c.json({ error: 'Укажите часы и/или минуты больше нуля' }, 400)
+  }
+  const nowIso = new Date().toISOString()
+  const until = new Date(Date.now() + (hours * 3600 + minutes * 60) * 1000).toISOString()
   await c.env.DB.prepare(
-    'UPDATE contract_activations SET cooldown_until = NULL, notified_done = 1, updated_at = ? WHERE id = ?'
-  ).bind(new Date().toISOString(), row.id).run()
+    `UPDATE contract_activations
+       SET cooldown_until = ?, notified_done = 0, completed_at = COALESCE(completed_at, ?), updated_at = ?
+     WHERE id = ?`
+  ).bind(until, nowIso, nowIso, row.id).run()
+  const who = await getAuth(c, c.env)
+  await writeActionLog(c.env, guildId, {
+    action: 'contract_cooldown_edited', entity_type: 'contract_activation', entity_id: row.id,
+    actor_discord_id: who?.discord_id || null,
+    details: { contract_type: row.contract_type, hours, minutes, cooldown_until: until },
+  })
   const updated = await readRow(c.env, guildId, row.id)
+  return c.json({ activation: updated ? shape(updated) : null })
+})
+
+// POST .../reset — сброс КД с уведомлением и пингом роли окончания КД
+activations.post('/:guildId/contract-activations/reset', async (c) => {
+  const guildId = c.req.param('guildId')!
+  const body = await c.req.json<any>().catch(() => ({}))
+  const row = await readRow(c.env, guildId, Number(body?.id))
+  if (!row) return c.json({ error: 'Запись не найдена' }, 404)
+  if (!(await canChangeCooldown(c, c.env, row, body))) {
+    return c.json({ error: 'Сбрасывать это КД может только активировавший его игрок' }, 403)
+  }
+  const who = await getAuth(c, c.env)
   await writeActionLog(c.env, guildId, {
     action: 'contract_cooldown_reset', entity_type: 'contract_activation', entity_id: row.id,
-    actor_discord_id: (await getAuth(c, c.env))?.discord_id || null,
+    actor_discord_id: who?.discord_id || null,
     details: { contract_type: row.contract_type },
   })
-  return c.json({ activation: updated ? shape(updated) : null })
+  const notified = await notifyCooldownDone(c.env, guildId, row)
+  await c.env.DB.prepare('DELETE FROM contract_activations WHERE id = ?').bind(row.id).run()
+  return c.json({ activation: null, notified })
 })
 
 export const contractActivationRoutes = activations

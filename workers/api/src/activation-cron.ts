@@ -41,18 +41,23 @@ function embed(title: string, description: string, color: number, content?: stri
   return payload
 }
 
-async function deliver(env: Env, row: Row, payload: any): Promise<boolean> {
+async function deliver(env: Env, row: Row, payload: any, kind: 'activation' | 'cooldown'): Promise<boolean> {
   if (row.scope === 'personal') {
     return row.discord_id ? sendDiscordDm(env, String(row.discord_id), payload) : false
   }
-  let channelId = (await getSetting(env, row.guild_id, SET_ACTIVATION_CHANNEL)).trim()
-  if (!channelId) channelId = (await getSetting(env, row.guild_id, SET_CD_CHANNEL)).trim()
-  return sendDiscordChannel(env, channelId, payload)
+  return sendDiscordChannel(env, await channelFor(env, row.guild_id, kind), payload)
 }
 
-async function pingContent(env: Env, guildId: string): Promise<string | undefined> {
-  const role = (await getSetting(env, guildId, SET_ACTIVATION_PING_ROLE)).trim()
+async function pingContent(env: Env, guildId: string, kind: 'activation' | 'cooldown'): Promise<string | undefined> {
+  const key = kind === 'cooldown' ? SET_CD_ROLE : SET_ACTIVATION_PING_ROLE
+  const role = (await getSetting(env, guildId, key)).trim()
   return /^\d+$/.test(role) ? `<@&${role}>` : undefined
+}
+
+async function channelFor(env: Env, guildId: string, kind: 'activation' | 'cooldown'): Promise<string> {
+  const primary = kind === 'cooldown' ? SET_CD_CHANNEL : SET_ACTIVATION_CHANNEL
+  return (await getSetting(env, guildId, primary)).trim() ||
+    (await getSetting(env, guildId, kind === 'cooldown' ? SET_ACTIVATION_CHANNEL : SET_CD_CHANNEL)).trim()
 }
 
 /**
@@ -82,13 +87,12 @@ export async function runActivationSweep(env: Env): Promise<void> {
             ? 'Откат завершён. Можно взять новый личный контракт.'
             : 'Откат завершён. Можно активировать контракт снова.',
           0x2ECC71,
-          row.scope === 'personal' ? undefined : await pingContent(env, row.guild_id),
+          row.scope === 'personal' ? undefined : await pingContent(env, row.guild_id, 'cooldown'),
         )
-        const ok = await deliver(env, row, payload)
-        await env.DB.prepare(
-          'UPDATE contract_activations SET notified_done = 1, updated_at = ? WHERE id = ?'
-        ).bind(new Date().toISOString(), row.id).run()
-        console.log(`[activations] cooldown done id=${row.id} notified=${ok}`)
+        const ok = await deliver(env, row, payload, 'cooldown')
+        // История остаётся в action journal, сама запись больше не нужна.
+        await env.DB.prepare('DELETE FROM contract_activations WHERE id = ?').bind(row.id).run()
+        console.log(`[activations] cooldown done id=${row.id} notified=${ok} removed`)
         continue
       }
 
@@ -105,9 +109,9 @@ export async function runActivationSweep(env: Env): Promise<void> {
         row.scope === 'personal' ? `🟢 Личный контракт активен: ${label}` : `🟢 Контракт активен: ${label}`,
         'Контракт всё ещё активен. Не забудьте выполнить.',
         0xF39C12,
-        row.scope === 'personal' ? undefined : await pingContent(env, row.guild_id),
+        row.scope === 'personal' ? undefined : await pingContent(env, row.guild_id, 'activation'),
       )
-      const ok = await deliver(env, row, payload)
+      const ok = await deliver(env, row, payload, 'activation')
       await env.DB.prepare(
         `UPDATE contract_activations
            SET last_notified_at = ?, notify_count = notify_count + 1, updated_at = ?

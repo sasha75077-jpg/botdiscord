@@ -3,6 +3,17 @@
 
 export const PERSONAL_CONTRACT_TYPES = new Set(['тюнинг', 'курьер-еды'])
 
+// Не являются контрактами, которые можно «активировать» в планшете.
+export const NON_ACTIVATABLE_TYPES = new Set([
+  'активация',
+  'агитации-wn',
+  'агитации-маркетплейс',
+])
+
+export function isActivatable(type: string): boolean {
+  return !NON_ACTIVATABLE_TYPES.has(type)
+}
+
 export const COOLDOWN_SECONDS: Record<string, number> = {
   'тюнинг': 2 * 3600,
   'курьер-еды': 1 * 3600 + 30 * 60,

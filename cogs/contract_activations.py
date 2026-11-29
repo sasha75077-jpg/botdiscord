@@ -18,14 +18,11 @@ except Exception:
     GUILD_OBJECTS = []
 
 FALLBACK_TYPES = [
-    ("активация", "Активация", "government"),
     ("дары-моря", "Дары моря", "government"),
     ("металлургия-сдача", "Металлургия — сдача", "government"),
     ("металлургия-добыча", "Металлургия — добыча", "government"),
     ("товары", "Товары", "government"),
     ("ателье", "Ателье", "government"),
-    ("агитации-маркетплейс", "Агитации — маркетплейс", "government"),
-    ("агитации-wn", "Агитации — WN", "government"),
     ("тюнинг", "Тюнинг", "personal"),
     ("курьер-еды", "Курьер еды", "personal"),
 ]
@@ -93,8 +90,8 @@ async def build_panel_embed(guild_id: str) -> tuple[discord.Embed, list]:
     for t in types:
         row = by_type.get(t["type"])
         if row:
-            who = f" <@{row['discord_id']}>" if row.get("discord_id") else ""
-            value = f"**Активен**{who}\nАктивировал: <@{row['activated_by']}>" if row.get("activated_by") else f"**Активен**{who}"
+            who = f"Кто активировал: <@{row['activated_by']}>" if row.get("activated_by") else "Кто активировал: —"
+            value = f"**Активен**\n{who}"
         else:
             value = "✅ Свободен"
         embed.add_field(
@@ -103,24 +100,6 @@ async def build_panel_embed(guild_id: str) -> tuple[discord.Embed, list]:
             inline=True,
         )
     return embed, types
-
-
-class ActivationOwnerModal(discord.ui.Modal):
-    def __init__(self, contract_type: str, action: str):
-        super().__init__(title="Владелец личного контракта")
-        self.contract_type = contract_type
-        self.action = action
-        self.discord_id = discord.ui.TextInput(
-            label="Discord ID владельца",
-            placeholder="Пусто = вы",
-            required=False,
-            max_length=25,
-        )
-        self.add_item(self.discord_id)
-
-    async def on_submit(self, interaction: discord.Interaction):
-        target = str(self.discord_id).strip() or str(interaction.user.id)
-        await _apply_action(interaction, self.contract_type, self.action, target)
 
 
 async def _apply_action(interaction: discord.Interaction, contract_type: str, action: str, target: str | None = None):
@@ -207,10 +186,8 @@ class ActivationPanelView(discord.ui.View):
         contract_type = await self._chosen(interaction)
         if not contract_type:
             return
-        if self.is_personal:
-            await interaction.response.send_modal(ActivationOwnerModal(contract_type, "activate"))
-        else:
-            await _apply_action(interaction, contract_type, "activate")
+        # Личный контракт всегда привязывается к нажавшему (бот передаёт его ID).
+        await _apply_action(interaction, contract_type, "activate", str(interaction.user.id))
 
     @discord.ui.button(label="Завершить", style=discord.ButtonStyle.primary, custom_id="act:complete")
     async def complete_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -228,6 +205,67 @@ class ActivationPanelView(discord.ui.View):
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         embed, types = await build_panel_embed(str(interaction.guild_id))
         await interaction.response.edit_message(embed=embed, view=ActivationPanelView(types))
+
+
+class CooldownEditModal(discord.ui.Modal, title="Правка личного КД"):
+    hours = discord.ui.TextInput(label="Часы", placeholder="0", required=False, max_length=3, default="0")
+    minutes = discord.ui.TextInput(label="Минуты", placeholder="30", required=False, max_length=2, default="30")
+
+    def __init__(self, activation_id: int, guild_id: str):
+        super().__init__()
+        self.activation_id = activation_id
+        self.guild_id = guild_id
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        result = await _post(
+            f"/guilds/{self.guild_id}/contract-activations/edit-cooldown",
+            {
+                "id": self.activation_id,
+                "hours": int(str(self.hours) or 0),
+                "minutes": int(str(self.minutes) or 0),
+                "discord_id": str(interaction.user.id),
+            },
+        )
+        if isinstance(result, dict) and result.get("error"):
+            await interaction.followup.send(f"❌ {result['error']}", ephemeral=True)
+            return
+        await interaction.followup.send("✅ Личный КД обновлён.", ephemeral=True)
+
+
+class MyCooldownSelect(discord.ui.Select):
+    def __init__(self, rows: list):
+        options = [
+            discord.SelectOption(
+                label=str(r.get("contract_label") or r.get("contract_type"))[:100],
+                value=str(r["id"]),
+            )
+            for r in rows[:25]
+        ]
+        super().__init__(placeholder="Выберите КД", options=options, custom_id="mycd:select")
+
+    async def callback(self, interaction: discord.Interaction):
+        assert isinstance(self.view, MyCooldownsView)
+        self.view.selected_id = int(self.values[0])
+        await interaction.response.defer(ephemeral=True)
+
+
+class MyCooldownsView(discord.ui.View):
+    def __init__(self, rows: list, guild_id: str):
+        super().__init__(timeout=180)
+        self.guild_id = guild_id
+        self.selected_id: int | None = None
+        self.add_item(MyCooldownSelect(rows))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return True
+
+    @discord.ui.button(label="Изменить КД", style=discord.ButtonStyle.secondary, custom_id="mycd:edit")
+    async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.selected_id is None:
+            await interaction.response.send_message("❌ Сначала выберите КД.", ephemeral=True)
+            return
+        await interaction.response.send_modal(CooldownEditModal(self.selected_id, self.guild_id))
 
 
 class ContractActivationsCog(commands.Cog):
@@ -252,20 +290,16 @@ class ContractActivationsCog(commands.Cog):
         guild_id = str(interaction.guild_id)
         rows = await _list(guild_id)
         mine = [r for r in rows if r.get("scope") == "personal" and str(r.get("discord_id")) == str(interaction.user.id)]
-        gov = [r for r in rows if r.get("scope") == "government" and r.get("status") == "active"]
-        embed = discord.Embed(title="⏱ Мои контракты и КД", color=0x9B7BFF)
+        embed = discord.Embed(title="⏱ Мои личные контракты и КД", color=0x9B7BFF)
         for r in mine:
             left = _fmt_left(r.get("remaining_seconds") or 0)
             status = "Активен" if r.get("status") == "active" else f"Откат: {left}"
             embed.add_field(name=r.get("contract_label") or r.get("contract_type"), value=status, inline=True)
-        for r in gov:
-            embed.add_field(
-                name=f"Гос: {r.get('contract_label') or r.get('contract_type')}",
-                value="Активен — можно выполнять", inline=True,
-            )
         if not embed.fields:
-            embed.description = "Активных контрактов и откатов нет."
-        await interaction.followup.send(embed=embed, ephemeral=True)
+            embed.description = "Активных личных контрактов и откатов нет."
+        cooldowns = [r for r in mine if r.get("status") == "completed"]
+        view = MyCooldownsView(cooldowns, guild_id) if cooldowns else None
+        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

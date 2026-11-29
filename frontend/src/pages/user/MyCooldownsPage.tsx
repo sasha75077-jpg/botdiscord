@@ -27,8 +27,11 @@ export default function MyCooldownsPage() {
   const queryClient = useQueryClient();
   const now = useNow();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [editHours, setEditHours] = useState('0');
+  const [editMinutes, setEditMinutes] = useState('30');
 
-  const { data, isLoading } = useQuery({
+  const { data } = useQuery({
     queryKey: ['contract-activations', guildId],
     queryFn: async () => (await activationsApi.list(guildId)).data,
     enabled: !!guildId,
@@ -44,7 +47,6 @@ export default function MyCooldownsPage() {
   const rows: any[] = asArray(data?.activations);
   const personal: any[] = asArray(configData?.personal_types);
   const myRows = rows.filter((r) => r.scope === 'personal' && r.discord_id === user?.discord_id);
-  const govRows = rows.filter((r) => r.scope === 'government');
 
   const activate = useMutation({
     mutationFn: (contractType: string) => activationsApi.activate(guildId, { contract_type: contractType }),
@@ -58,6 +60,15 @@ export default function MyCooldownsPage() {
     mutationFn: (id: number) => activationsApi.complete(guildId, { id }),
     onSuccess: () => {
       setMsg({ ok: true, text: 'Контракт завершён, откат запущен' });
+      queryClient.invalidateQueries({ queryKey: ['contract-activations', guildId] });
+    },
+    onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка' }),
+  });
+  const editCd = useMutation({
+    mutationFn: () => activationsApi.editCooldown(guildId, editId!, Number(editHours) || 0, Number(editMinutes) || 0, user?.discord_id),
+    onSuccess: () => {
+      setMsg({ ok: true, text: 'Личный КД изменён' });
+      setEditId(null);
       queryClient.invalidateQueries({ queryKey: ['contract-activations', guildId] });
     },
     onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка' }),
@@ -95,27 +106,36 @@ export default function MyCooldownsPage() {
                   {left > 0 ? 'Ожидаем откат' : 'Взять личный контракт'}
                 </button>
               )}
+              {cd && left > 0 && (
+                <div className="space-y-2 pt-2 border-t border-gray-200 dark:border-dark-700">
+                  <button className="btn btn-secondary btn-sm" onClick={() => {
+                    setEditId(cd.id);
+                    setEditHours(String(Math.floor((Date.parse(cd.cooldown_until || '') - now) / 3600000)));
+                    setEditMinutes(String(Math.floor(((Date.parse(cd.cooldown_until || '') - now) % 3600000) / 60000)));
+                  }}>
+                    Изменить свой КД
+                  </button>
+                  {editId === cd.id && (
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div>
+                        <label className="block text-sm font-medium mb-1">Часы</label>
+                        <input className="input w-20" type="number" min="0" max="168" value={editHours} onChange={(e) => setEditHours(e.target.value)} />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium mb-1">Минуты</label>
+                        <input className="input w-20" type="number" min="0" max="59" value={editMinutes} onChange={(e) => setEditMinutes(e.target.value)} />
+                      </div>
+                      <button className="btn btn-primary btn-sm" disabled={editCd.isPending || ((Number(editHours) || 0) === 0 && (Number(editMinutes) || 0) === 0)} onClick={() => editCd.mutate()}>
+                        Применить
+                      </button>
+                      <button className="btn btn-secondary btn-sm" onClick={() => setEditId(null)}>Отмена</button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
-      </div>
-
-      <div className="card">
-        <h2 className="text-xl font-bold mb-3">Гос-контракты</h2>
-        {isLoading ? <p className="text-gray-500">Загрузка...</p> : govRows.length === 0 ? (
-          <p className="text-gray-500">Нет активных гос-контрактов.</p>
-        ) : (
-          <div className="space-y-2">
-            {govRows.map((r: any) => (
-              <div className="flex items-center justify-between gap-3" key={r.id}>
-                <span className="font-medium">{r.contract_label}</span>
-                <span className={`text-sm tabular-nums ${r.status === 'active' ? 'text-green-600 font-semibold' : 'text-gray-500'}`}>
-                  {r.status === 'active' ? 'Активен — можно выполнять' : `Откат: ${leftText(r.remaining_seconds || 0)}`}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );

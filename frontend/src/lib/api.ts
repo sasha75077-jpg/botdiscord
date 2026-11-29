@@ -227,6 +227,10 @@ export const activationsApi = {
     api.post(`/guilds/${guildId}/contract-activations/remind`, { id }),
   reset: (guildId: string, id: number) =>
     api.post(`/guilds/${guildId}/contract-activations/reset`, { id }),
+  editCooldown: (guildId: string, id: number, hours: number, minutes: number, discordId?: string) =>
+    api.post(`/guilds/${guildId}/contract-activations/edit-cooldown`, {
+      id, hours, minutes, discord_id: discordId || undefined,
+    }),
 };
 
 // Users API

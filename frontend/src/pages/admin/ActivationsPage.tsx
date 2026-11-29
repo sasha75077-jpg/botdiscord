@@ -41,9 +41,10 @@ export default function ActivationsPage() {
   const now = useNow();
 
   const [type, setType] = useState('');
-  const [ownerId, setOwnerId] = useState('');
-  const [note, setNote] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [editHours, setEditHours] = useState('0');
+  const [editMinutes, setEditMinutes] = useState('0');
 
   const [channel, setChannel] = useState('');
   const [ping, setPing] = useState('');
@@ -79,11 +80,6 @@ export default function ActivationsPage() {
     queryFn: async () => (await guildsApi.discordRoles(guildId)).data,
     enabled: !!guildId,
   });
-  const { data: membersData } = useQuery({
-    queryKey: ['discord-members', guildId],
-    queryFn: async () => (await guildsApi.discordMembers(guildId)).data,
-    enabled: !!guildId,
-  });
 
   useEffect(() => {
     const s = settingsData?.settings || {};
@@ -99,7 +95,6 @@ export default function ActivationsPage() {
   const rows: any[] = asArray(listData?.activations);
   const channels: any[] = asArray(channelsData?.channels);
   const roles: any[] = asArray(rolesData?.roles);
-  const members: any[] = asArray(membersData?.members || membersData?.users);
 
   const selected = types.find((t) => t.type === type);
 
@@ -109,12 +104,8 @@ export default function ActivationsPage() {
   };
 
   const activate = useMutation({
-    mutationFn: () => activationsApi.activate(guildId, {
-      contract_type: type,
-      discord_id: selected?.scope === 'personal' ? ownerId.trim() || undefined : undefined,
-      note: note.trim() || undefined,
-    }),
-    onSuccess: () => { setMsg({ ok: true, text: 'Контракт активирован, оповещение отправлено' }); setNote(''); invalidate(); },
+    mutationFn: () => activationsApi.activate(guildId, { contract_type: type }),
+    onSuccess: () => { setMsg({ ok: true, text: 'Контракт активирован, оповещение отправлено' }); invalidate(); },
     onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка активации' }),
   });
   const complete = useMutation({
@@ -129,7 +120,12 @@ export default function ActivationsPage() {
   });
   const reset = useMutation({
     mutationFn: (id: number) => activationsApi.reset(guildId, id),
-    onSuccess: () => { setMsg({ ok: true, text: 'КД сброшен' }); invalidate(); },
+    onSuccess: () => { setMsg({ ok: true, text: 'КД сброшен, оповещение с пингом роли отправлено' }); invalidate(); },
+    onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка' }),
+  });
+  const editCd = useMutation({
+    mutationFn: () => activationsApi.editCooldown(guildId, editId!, Number(editHours) || 0, Number(editMinutes) || 0),
+    onSuccess: () => { setMsg({ ok: true, text: 'КД изменён' }); setEditId(null); invalidate(); },
     onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка' }),
   });
   const save = useMutation({
@@ -167,21 +163,8 @@ export default function ActivationsPage() {
               {types.map((t: any) => <option key={t.type} value={t.type}>{t.label} · {t.scope === 'personal' ? 'личный' : 'гос'}</option>)}
             </select>
           </div>
-          {selected?.scope === 'personal' && (
-            <div>
-              <label className="block text-sm font-medium mb-1">Владелец (личный контракт)</label>
-              <input className="input w-full" list="activation-members" placeholder="Discord ID" value={ownerId} onChange={(e) => setOwnerId(e.target.value)} />
-              <datalist id="activation-members">
-                {members.map((m: any) => <option key={m.discord_id || m.id} value={m.discord_id || m.id}>{m.global_name || m.username || m.nickname || ''}</option>)}
-              </datalist>
-            </div>
-          )}
-          <div>
-            <label className="block text-sm font-medium mb-1">Заметка</label>
-            <input className="input w-full" placeholder="необязательно" value={note} onChange={(e) => setNote(e.target.value)} />
-          </div>
         </div>
-        <button className="btn btn-primary" disabled={!type || (selected?.scope === 'personal' && !ownerId.trim()) || activate.isPending}
+        <button className="btn btn-primary" disabled={!type || activate.isPending}
           onClick={() => activate.mutate()}>
           Активировать и оповестить
         </button>
@@ -196,7 +179,7 @@ export default function ActivationsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="text-left text-gray-500 dark:text-gray-400">
-                <tr><th className="py-2">Контракт</th><th>Статус</th><th>Владелец</th><th>КД</th><th></th></tr>
+                <tr><th className="py-2">Контракт</th><th>Статус</th><th>Кто активировал</th><th>КД</th><th></th></tr>
               </thead>
               <tbody>
                 {rows.map((r: any) => (
@@ -209,22 +192,46 @@ export default function ActivationsPage() {
                         {r.status === 'active' ? 'Активен' : 'В откате'}
                       </span>
                     </td>
-                    <td>{r.discord_id ? `<@${r.discord_id}>` : 'Гос'}</td>
+                    <td>{r.activated_by ? `<@${r.activated_by}>` : '—'}</td>
                     <td className="tabular-nums">{r.status === 'active' ? '—' : leftText(r.cooldown_until, now)}</td>
-                    <td className="flex gap-2 py-2">
-                      {r.status === 'active' ? (
-                        <>
-                          <button className="btn btn-secondary btn-sm" disabled={remind.isPending} onClick={() => remind.mutate(r.id)}>Напомнить</button>
-                          <button className="btn btn-primary btn-sm" disabled={complete.isPending} onClick={() => complete.mutate(r.id)}>Завершён</button>
-                        </>
-                      ) : (
-                        <button className="btn btn-secondary btn-sm" disabled={reset.isPending} onClick={() => reset.mutate(r.id)}><RotateCcw size={14} /> Сбросить КД</button>
-                      )}
+                    <td className="flex flex-wrap gap-2 py-2">
+                      {(() => {
+                        const canChange = r.scope !== 'personal' || r.activated_by === user?.discord_id;
+                        return r.status === 'active' ? (
+                          <>
+                            <button className="btn btn-secondary btn-sm" disabled={remind.isPending} onClick={() => remind.mutate(r.id)}>Напомнить</button>
+                            <button className="btn btn-primary btn-sm" disabled={!canChange || complete.isPending} onClick={() => complete.mutate(r.id)}>Завершён</button>
+                          </>
+                        ) : (
+                          <>
+                            <button className="btn btn-secondary btn-sm" disabled={!canChange} onClick={() => { setEditId(r.id); setEditHours('0'); setEditMinutes('30'); }}>Изменить КД</button>
+                            <button className="btn btn-secondary btn-sm" disabled={!canChange || reset.isPending} onClick={() => reset.mutate(r.id)}><RotateCcw size={14} /> Сбросить КД</button>
+                          </>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {editId !== null && (
+          <div className="mt-4 p-3 rounded-lg border border-gray-200 dark:border-dark-700 flex flex-wrap items-end gap-3">
+            <div>
+              <label className="block text-sm font-medium mb-1">Часы</label>
+              <input className="input w-24" type="number" min="0" max="168" value={editHours} onChange={(e) => setEditHours(e.target.value)} />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Минуты</label>
+              <input className="input w-24" type="number" min="0" max="59" value={editMinutes} onChange={(e) => setEditMinutes(e.target.value)} />
+            </div>
+            <button className="btn btn-primary" disabled={editCd.isPending || ((Number(editHours) || 0) === 0 && (Number(editMinutes) || 0) === 0)}
+              onClick={() => editCd.mutate()}>
+              Применить КД
+            </button>
+            <button className="btn btn-secondary" onClick={() => setEditId(null)}>Отмена</button>
+            <span className="text-sm text-gray-500">Новый откат отсчитывается с текущего момента.</span>
           </div>
         )}
       </div>
