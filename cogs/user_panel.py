@@ -783,9 +783,10 @@ class MainPanelView(View):
             member = await guild.fetch_member(interaction.user.id)
     
         uid = str(interaction.user.id)
-        cur_name = await get_user_rank_name(uid)
-        main = await promotion_status(uid, SYSTEM_MAIN)
-        alt = await promotion_status(uid, SYSTEM_ALT)
+        gid = str(guild.id)
+        cur_name = await get_user_rank_name(uid, gid)
+        main = await promotion_status(uid, gid, SYSTEM_MAIN)
+        alt = await promotion_status(uid, gid, SYSTEM_ALT)
     
         embed = discord.Embed(title="📈Система повышения", color=0x9B7BFF)
         embed.add_field(name="Текущий ранг", value=cur_name, inline=False)

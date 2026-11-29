@@ -12,12 +12,17 @@ const ACTION_LABELS: Record<string, string> = {
   contract_approve: '✅ Контракт принят',
   contract_reject: '❌ Контракт отклонён',
   contract_delete: '🗑️ Контракт удалён',
+  promotion_submit: '📈 Отчёт на повышение подан',
+  promotion_claim: '🙋 Отчёт на повышение взят',
+  promotion_approve: '✅ Повышение одобрено',
+  promotion_reject: '❌ Повышение отклонено',
 };
 
 const CHANNEL_FIELDS = [
   { key: 'contract_action_log_channel_id', label: 'Принятие/отклонение контрактов' },
   { key: 'bonus_action_log_channel_id', label: 'Принятие/отклонение премий' },
   { key: 'contract_delete_log_channel_id', label: 'Удаление контрактов' },
+  { key: 'promotion_action_log_channel_id', label: 'Повышения (заявки и решения)' },
 ];
 
 export default function ActionLogsPage() {
@@ -83,7 +88,7 @@ export default function ActionLogsPage() {
           <ScrollText size={28} /> Журнал действий — {guild?.guild_name || guildId}
         </h1>
         <p className="text-gray-600 dark:text-gray-400">
-          Решения по контрактам и премиям, а также удаление контрактов.
+          Решения по контрактам, премиям и повышениям, а также удаление контрактов.
         </p>
       </div>
 

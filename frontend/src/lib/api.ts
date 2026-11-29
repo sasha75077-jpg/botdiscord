@@ -288,6 +288,26 @@ export const reportsApi = {
     api.get(`/guilds/${guildId}/reports/promotion`, { params }),
 };
 
+// Promotion reports API (повышения по семейным/личным контрактам)
+export const promotionsApi = {
+  list: (guildId: string, params?: any) =>
+    api.get(`/guilds/${guildId}/promotion-reports`, { params }),
+  get: (guildId: string, id: number) =>
+    api.get(`/guilds/${guildId}/promotion-reports/${id}`),
+  progress: (guildId: string) =>
+    api.get(`/guilds/${guildId}/promotion-progress`),
+  credits: (guildId: string, params?: any) =>
+    api.get(`/guilds/${guildId}/promotion-credits`, { params }),
+  submit: (guildId: string, systemType: 'main' | 'alt') =>
+    api.post(`/guilds/${guildId}/promotion-reports`, { system_type: systemType }),
+  claim: (guildId: string, id: number) =>
+    api.post(`/guilds/${guildId}/promotion-reports/${id}/claim`),
+  approve: (guildId: string, id: number) =>
+    api.post(`/guilds/${guildId}/promotion-reports/${id}/approve`),
+  reject: (guildId: string, id: number, reason: string) =>
+    api.post(`/guilds/${guildId}/promotion-reports/${id}/reject`, { reason }),
+};
+
 // Permissions API
 export const permissionsApi = {
   list: (guildId: string) =>

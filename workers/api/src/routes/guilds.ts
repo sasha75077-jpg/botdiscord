@@ -528,14 +528,24 @@ guilds.get('/:guildId/dashboard', async (c) => {
       const idx = sorted.findIndex((r) => r.id === myRankId)
       const next = sorted[idx + 1]
       if (next) {
-        const fam = await c.env.DB.prepare(
+        // Источник истины — счётчики из bot.db (daily-антидубль и вычеты после
+        // повышений). Раньше считали все approved-контракты, из-за чего进度
+        // завышался и не совпадал с Discord-панелью.
+        const u: any = await c.env.DB.prepare(
+          `SELECT family_total, tuning_total FROM users WHERE guild_id = ? AND discord_id = ?`
+        ).bind(guildId, discordId).first()
+        const famCount: any = await c.env.DB.prepare(
           `SELECT COUNT(*) as c FROM contracts WHERE guild_id = ? AND discord_id = ?
-           AND status = 'approved' AND contract_type NOT IN ('тюнинг', 'курьер-еды')`
-        ).bind(guildId, discordId).first<{ c: number }>()
-        const per = await c.env.DB.prepare(
+           AND status = 'approved' AND contract_type NOT IN
+           ('тюнинг', 'курьер-еды', 'активация', 'металлургия добыча', 'металлургия-добыча',
+            'агитации маркетплейс', 'агитации-маркетплейс', 'агитации wn', 'агитации-wn')`
+        ).bind(guildId, discordId).first()
+        const perCount: any = await c.env.DB.prepare(
           `SELECT COUNT(*) as c FROM contracts WHERE guild_id = ? AND discord_id = ?
            AND status = 'approved' AND contract_type IN ('тюнинг', 'курьер-еды')`
-        ).bind(guildId, discordId).first<{ c: number }>()
+        ).bind(guildId, discordId).first()
+        const fam = u ? { c: Number(u.family_total || 0) } : (famCount || { c: 0 })
+        const per = u ? { c: Number(u.tuning_total || 0) } : (perCount || { c: 0 })
         const reqMain = await c.env.DB.prepare(
           'SELECT family_contracts FROM rank_requirements_main WHERE rank_from = ? AND rank_to = ?'
         ).bind(myRankId, next.id).first<{ family_contracts: number }>()
@@ -698,9 +708,14 @@ guilds.get('/:guildId/leaderboard', async (c) => {
     altMap[`${r.rank_from}->${r.rank_to}`] = r
   }
 
+  const syncedTotals = await c.env.DB.prepare(
+    `SELECT discord_id, family_total, tuning_total FROM users WHERE guild_id = ?`
+  ).bind(guildId).all()
   const famCounts = await c.env.DB.prepare(
     `SELECT discord_id, COUNT(*) as c FROM contracts WHERE guild_id = ? AND status = 'approved'
-     AND contract_type NOT IN ('тюнинг', 'курьер-еды') GROUP BY discord_id`
+     AND contract_type NOT IN ('тюнинг', 'курьер-еды', 'активация', 'металлургия добыча',
+     'металлургия-добыча', 'агитации маркетплейс', 'агитации-маркетплейс', 'агитации wn', 'агитации-wn')
+     GROUP BY discord_id`
   ).bind(guildId).all()
   const perCounts = await c.env.DB.prepare(
     `SELECT discord_id, COUNT(*) as c FROM contracts WHERE guild_id = ? AND status = 'approved'
@@ -710,6 +725,10 @@ guilds.get('/:guildId/leaderboard', async (c) => {
   for (const r of famCounts.results as Array<{ discord_id: string; c: number }>) famMap[r.discord_id] = r.c
   const perMap: Record<string, number> = {}
   for (const r of perCounts.results as Array<{ discord_id: string; c: number }>) perMap[r.discord_id] = r.c
+  for (const r of syncedTotals.results as Array<{ discord_id: string; family_total: number; tuning_total: number }>) {
+    famMap[r.discord_id] = Number(r.family_total || 0)
+    perMap[r.discord_id] = Number(r.tuning_total || 0)
+  }
 
   const sorted = [...rankRows].sort((a, b) => a.sort_order - b.sort_order)
   const board = family.map((m) => {

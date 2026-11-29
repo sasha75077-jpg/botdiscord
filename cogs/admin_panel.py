@@ -396,12 +396,12 @@ async def void_contract_by_id(contract_id: int, moderator_id: int, reason: str) 
 
 
 
-async def get_setting(key: str, default=None):
+async def _get_legacy_setting(key: str, default=None):
     row = await fetch_one("SELECT value FROM settings WHERE key = ?", (key,))
     return (row["value"] if row else default)
 
 async def log_void_contract(interaction: discord.Interaction, contract_id: int, reason: str):
-    audit_id = await get_setting("log_promo")
+    audit_id = await _get_legacy_setting("log_promo")
     if not audit_id:
         print("log_promo is not set in settings")
         return
@@ -2272,7 +2272,9 @@ class AdminPanel(commands.Cog):
     
         discord_id = str(interaction.user.id)
     
-        res = await create_promo_report_and_post(discord_id, system)
+        from cogs.ranks import create_promo_report as _create_promo_report
+        res = await _create_promo_report(
+            discord_id, str(interaction.guild.id) if interaction.guild else "", system)
         if not res.get("ok"):
             await interaction.followup.send(res.get("reason", "Ошибка"), ephemeral=True)
             return
@@ -4305,6 +4307,118 @@ async def reject_promotion(interaction: discord.Interaction, report_id: int, rea
         await interaction.response.edit_message(embed=embed, view=None)
 
 
+
+
+async def apply_site_promo_decision(client, guild_id, report_id, decision,
+                                    reviewer_id=None, reason=None):
+    """Применить решение, принятое на сайте: ранг, роли, счётчики, Discord-лог.
+
+    Вызывается поллером бота, поэтому работает с client/guild, а не с interaction.
+    """
+    r = await fetch_one("SELECT * FROM promotion_reports WHERE report_id = ?", (int(report_id),))
+    if not r or str(r.get("status") or "").upper() not in ("NEW", "TAKEN"):
+        return False
+    decision = (decision or "").lower()
+    if decision not in ("approved", "rejected"):
+        return False
+
+    gid = str(guild_id or r.get("guild_id") or "")
+    guild = None
+    if gid.isdigit():
+        guild = client.get_guild(int(gid))
+        if guild is None:
+            try:
+                guild = await client.fetch_guild(int(gid))
+            except Exception:
+                guild = None
+
+    reviewer = str(reviewer_id or "")
+    now = datetime.utcnow().isoformat()
+    status_upper = decision.upper()
+    await execute(
+        """UPDATE promotion_reports
+           SET status = ?, decision = ?, reviewed_by = ?, reviewed_at = ?, reason = ?
+           WHERE report_id = ?""",
+        (status_upper, status_upper, reviewer or None, now,
+         (reason or None) if decision == "rejected" else r.get("reason"), int(report_id)),
+    )
+
+    from_rank = await fetch_one("SELECT id, name, role_id FROM ranks WHERE id = ?",
+                                (r.get("from_rank_id"),))
+    to_rank = await fetch_one("SELECT id, name, role_id FROM ranks WHERE id = ?",
+                              (r.get("to_rank_id"),))
+
+    if decision == "approved":
+        # счётчики и ранг — только для этого сервера
+        if gid:
+            need_fam, need_tun = 0, 0
+            if (r.get("system_type") or "") == "main":
+                req = await fetch_one(
+                    "SELECT family_contracts FROM rank_requirements_main WHERE rank_from=? AND rank_to=?",
+                    (r.get("from_rank_id"), r.get("to_rank_id")))
+                need_fam = int((req or {}).get("family_contracts") or 0)
+            else:
+                req = await fetch_one(
+                    "SELECT family_contracts, tuning_contracts FROM rank_requirements_alt WHERE rank_from=? AND rank_to=?",
+                    (r.get("from_rank_id"), r.get("to_rank_id")))
+                need_fam = int((req or {}).get("family_contracts") or 0)
+                need_tun = int((req or {}).get("tuning_contracts") or 0)
+            await execute(
+                """UPDATE users SET current_rank_id = ?,
+                   family_total = CASE WHEN family_total >= ? THEN family_total - ? ELSE 0 END,
+                   tuning_total = CASE WHEN tuning_total >= ? THEN tuning_total - ? ELSE 0 END
+                   WHERE discord_id = ? AND guild_id = ?""",
+                (r.get("to_rank_id"), need_fam, need_fam, need_tun, need_tun,
+                 r["discord_id"], gid),
+            )
+        if guild:
+            try:
+                member = guild.get_member(int(r["discord_id"]))
+                if member is None:
+                    member = await guild.fetch_member(int(r["discord_id"]))
+                if from_rank and from_rank.get("role_id"):
+                    old_role = guild.get_role(int(from_rank["role_id"]))
+                    if old_role and old_role in member.roles:
+                        await member.remove_roles(old_role, reason="Повышение ранга (сайт)")
+                if to_rank and to_rank.get("role_id"):
+                    new_role = guild.get_role(int(to_rank["role_id"]))
+                    if new_role:
+                        await member.add_roles(new_role, reason="Повышение ранга (сайт)")
+            except Exception as e:
+                print(f"[site-promo] roles warn: {e}")
+
+    # бот подтверждает Worker'у, что решение применено (снимает pending_bot_sync)
+    try:
+        from services.api_sync import queue_promo_sync
+        queue_promo_sync(
+            gid or str(r.get("guild_id") or ""), int(report_id), str(r["discord_id"]),
+            from_rank=r.get("from_rank_id"), to_rank=r.get("to_rank_id"),
+            status=status_upper, reason=reason, system_type=r.get("system_type"),
+            taken_by=r.get("taken_by"), reviewed_by=reviewer or r.get("reviewed_by"),
+            reviewed_at=now,
+        )
+    except Exception as e:
+        print(f"[site-promo] sync warn: {e}")
+
+    await update_promo_report_message(client, int(report_id))
+
+    f_name = (from_rank or {}).get("name") or "?"
+    t_name = (to_rank or {}).get("name") or "?"
+    log = discord.Embed(
+        title="✅ Повышение одобрено" if decision == "approved" else "❌ Повышение отклонено",
+        color=0x2ECC71 if decision == "approved" else 0xE74C3C,
+    )
+    log.description = (
+        f"Повышение №{report_id}\nПользователь: <@{r['discord_id']}>\n"
+        f"Решение: <@{reviewer}>" if reviewer else
+        f"Повышение №{report_id}\nПользователь: <@{r['discord_id']}>\nРешение: сайт"
+    )
+    if decision == "rejected" and reason:
+        log.description += f"\nПричина: {reason}"
+    log.add_field(name="С ранга", value=f_name, inline=True)
+    log.add_field(name="На ранг", value=t_name, inline=True)
+    await audit_promotions(client, log)
+    return True
 
 
 class RejectPromoModal(Modal, title="Причина отклонения повышения"):

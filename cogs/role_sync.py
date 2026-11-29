@@ -40,6 +40,10 @@ class RoleSync(commands.Cog):
             except Exception as e:
                 print(f"[users-push] warn {guild.id}: {e}")
             try:
+                await rs.push_promo_credits(str(guild.id))
+            except Exception as e:
+                print(f"[promo-credits] warn {guild.id}: {e}")
+            try:
                 await rs.reconcile_guild(self.bot, guild)
             except Exception as e:
                 print(f"[role-sync] warn guild {guild.id}: {e}")
@@ -62,6 +66,10 @@ class RoleSync(commands.Cog):
             await rs.poll_panel_tasks(self.bot)
         except Exception as e:
             print(f"[panels] warn: {e}")
+        try:
+            await rs.poll_site_promotions(self.bot)
+        except Exception as e:
+            print(f"[promo-poll] warn: {e}")
 
     @contracts_poll_loop.before_loop
     async def _before_contracts_poll(self):

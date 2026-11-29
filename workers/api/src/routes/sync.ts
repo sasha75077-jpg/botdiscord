@@ -164,27 +164,91 @@ sync.post('/:guildId/promotion-reports/sync', async (c) => {
   if (!checkKey(c, c.env)) return c.json({ error: 'Forbidden' }, 403)
   const guildId = c.req.param('guildId')
   const body = await c.req.json<{
-    external_id: string; discord_id: string; from_rank?: string; to_rank?: string; status?: string; reason?: string
+    external_id: string; discord_id: string; from_rank?: string; to_rank?: string;
+    from_rank_id?: string | number | null; to_rank_id?: string | number | null;
+    system_type?: string; status?: string; reason?: string; taken_by?: string | null;
+    reviewed_by?: string | null; reviewed_at?: string | null;
+    have_family?: number; need_family?: number; have_personal?: number; need_personal?: number;
+    contracts_json?: string | null;
   }>()
   if (!body.external_id || !body.discord_id) {
     return c.json({ error: 'Missing external_id or discord_id' }, 400)
   }
   const status = mapStatus(body.status, { NEW: 'pending', TAKEN: 'pending' })
+  const toInt = (v: any): number | null => {
+    if (v === null || v === undefined || v === '') return null
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
 
   const existing = await c.env.DB.prepare(
     'SELECT id FROM promotion_reports WHERE external_id = ?'
   ).bind(body.external_id).first<{ id: number }>()
 
   if (existing) {
+    // Решение, пришедшее от бота, считается применённым — снимаем флаг ожидания.
     await c.env.DB.prepare(
-      'UPDATE promotion_reports SET status = ?, reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
-    ).bind(status, body.reason || null, existing.id).run()
+      `UPDATE promotion_reports SET status = ?, reason = ?, from_rank_id = COALESCE(?, from_rank_id),
+        to_rank_id = COALESCE(?, to_rank_id), system_type = COALESCE(?, system_type),
+        taken_by = COALESCE(?, taken_by), reviewed_by = COALESCE(?, reviewed_by),
+        reviewed_at = COALESCE(?, reviewed_at),
+        have_family = COALESCE(?, have_family), need_family = COALESCE(?, need_family),
+        have_personal = COALESCE(?, have_personal), need_personal = COALESCE(?, need_personal),
+        contracts_json = COALESCE(?, contracts_json), pending_bot_sync = 0,
+        updated_at = CURRENT_TIMESTAMP WHERE id = ?`
+    ).bind(
+      status, body.reason || null, toInt(body.from_rank_id), toInt(body.to_rank_id),
+      body.system_type || null, body.taken_by || null, body.reviewed_by || null,
+      body.reviewed_at || null, body.have_family ?? null, body.need_family ?? null,
+      body.have_personal ?? null, body.need_personal ?? null, body.contracts_json || null,
+      existing.id,
+    ).run()
     return c.json({ id: existing.id, updated: true })
   }
   const res = await c.env.DB.prepare(
-    'INSERT INTO promotion_reports (external_id, guild_id, discord_id, from_rank, to_rank, status, reason) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).bind(body.external_id, guildId, body.discord_id, body.from_rank || null, body.to_rank || null, status, body.reason || null).run()
+    `INSERT INTO promotion_reports
+      (external_id, guild_id, discord_id, from_rank, to_rank, from_rank_id, to_rank_id,
+       system_type, status, reason, taken_by, reviewed_by, reviewed_at,
+       have_family, need_family, have_personal, need_personal, contracts_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    body.external_id, guildId, body.discord_id, body.from_rank || null, body.to_rank || null,
+    toInt(body.from_rank_id), toInt(body.to_rank_id), body.system_type || 'main',
+    status, body.reason || null, body.taken_by || null, body.reviewed_by || null,
+    body.reviewed_at || null, body.have_family ?? 0, body.need_family ?? 0,
+    body.have_personal ?? 0, body.need_personal ?? 0, body.contracts_json || null,
+  ).run()
   return c.json({ id: res.meta.last_row_id, created: true })
+})
+
+// POST /guilds/:guildId/promo-credits/sync - бот: засчитанные в повышение контракты
+sync.post('/:guildId/promo-credits/sync', async (c) => {
+  if (!checkKey(c, c.env)) return c.json({ error: 'Forbidden' }, 403)
+  const guildId = c.req.param('guildId')
+  const body = await c.req.json<{ credits?: Array<{
+    id?: number; discord_id: string; credit_day: string; credit_kind: string;
+    contract_type: string; contract_id?: number | null; voided?: number;
+    voided_reason?: string | null; created_at?: string | null;
+  }> }>()
+  const list = (body.credits || []).filter((x) => x?.discord_id).slice(0, 500)
+  if (!list.length) return c.json({ updated: 0 })
+  const batch = list.map((x) => c.env.DB.prepare(
+    `INSERT INTO promotion_credits
+      (guild_id, discord_id, external_id, credit_day, credit_kind, contract_type,
+       contract_id, voided, voided_reason, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(guild_id, contract_id, credit_kind) DO UPDATE SET
+       voided = excluded.voided, voided_reason = excluded.voided_reason,
+       credit_day = excluded.credit_day, contract_type = excluded.contract_type`
+  ).bind(
+    guildId, x.discord_id, x.id == null ? null : String(x.id), x.credit_day,
+    x.credit_kind, x.contract_type, x.contract_id ?? null, x.voided ? 1 : 0,
+    x.voided_reason || null, x.created_at || null,
+  ))
+  for (let i = 0; i < batch.length; i += 100) {
+    await c.env.DB.batch(batch.slice(i, i + 100))
+  }
+  return c.json({ updated: list.length })
 })
 
 // POST /guilds/:guildId/applications-messages/sync - бот: сообщение из Discord в чат сайта

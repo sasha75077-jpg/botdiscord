@@ -170,6 +170,18 @@ export default function OwnerDashboard() {
                 >
                   В сети →
                 </Link>
+                <Link
+                  to={`/guilds/${guild.guild_id}/ranks`}
+                  className="text-sm text-primary-600 dark:text-primary-400 hover:underline"
+                >
+                  Ранги →
+                </Link>
+                <Link
+                  to={`/guilds/${guild.guild_id}/promotions`}
+                  className="text-sm text-primary-600 dark:text-primary-400 hover:underline"
+                >
+                  Повышения →
+                </Link>
               </div>
               </div>
             ))}

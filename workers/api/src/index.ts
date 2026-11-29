@@ -15,6 +15,7 @@ import { panelsRoutes } from './routes/panels'
 import { ranksRoutes } from './routes/ranks'
 import { presenceRoutes } from './routes/presence'
 import { contractActivationRoutes } from './routes/contract-activations'
+import { promotionsRoutes } from './routes/promotions'
 import { runActivationSweep } from './activation-cron'
 
 export interface Env {
@@ -69,6 +70,7 @@ app.route('/panels', panelsRoutes)
 app.route('/guilds', ranksRoutes)
 app.route('/guilds', presenceRoutes)
 app.route('/guilds', contractActivationRoutes)
+app.route('/guilds', promotionsRoutes)
 
 const scheduled: ExportedHandlerScheduledHandler<Env> = async (_controller, env, ctx) => {
   ctx.waitUntil(runActivationSweep(env))

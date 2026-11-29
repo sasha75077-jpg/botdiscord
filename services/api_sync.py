@@ -97,7 +97,9 @@ def queue_bonus_sync(guild_id, report_id, discord_id, amount=0, status="NEW", re
 
 
 def queue_promo_sync(guild_id, report_id, discord_id, from_rank=None, to_rank=None,
-                     status="NEW", reason=None):
+                     status="NEW", reason=None, system_type=None, taken_by=None,
+                     reviewed_by=None, reviewed_at=None, have_family=None, need_family=None,
+                     have_personal=None, need_personal=None, contracts_json=None):
     """Синхронизация повышения (external_id = report_id бота)."""
     if not guild_id or not report_id or not discord_id:
         return
@@ -106,9 +108,41 @@ def queue_promo_sync(guild_id, report_id, discord_id, from_rank=None, to_rank=No
         "discord_id": str(discord_id),
         "from_rank": str(from_rank) if from_rank is not None else None,
         "to_rank": str(to_rank) if to_rank is not None else None,
+        "from_rank_id": from_rank,
+        "to_rank_id": to_rank,
+        "system_type": system_type,
         "status": status or "NEW",
         "reason": reason,
+        "taken_by": str(taken_by) if taken_by is not None else None,
+        "reviewed_by": str(reviewed_by) if reviewed_by is not None else None,
+        "reviewed_at": reviewed_at,
+        "have_family": have_family,
+        "need_family": need_family,
+        "have_personal": have_personal,
+        "need_personal": need_personal,
+        "contracts_json": contracts_json,
     })
+
+
+def queue_promo_credits_sync(guild_id, credits):
+    """Пачка засчитанных в повышение контрактов из bot.db → D1."""
+    if not guild_id or not credits:
+        return
+    queue_sync(f"/guilds/{guild_id}/promo-credits/sync", {"credits": credits})
+
+
+def queue_user_progress_sync(guild_id, discord_id, current_rank_id=None,
+                             family_total=None, tuning_total=None, surname_changed=None):
+    """Синхронизация прогресса ранга (счётчики bot.db — источник истины)."""
+    if not guild_id or not discord_id:
+        return
+    queue_sync(f"/guilds/{guild_id}/users/sync", {"users": [{
+        "discord_id": str(discord_id),
+        "current_rank_id": current_rank_id,
+        "family_total": family_total,
+        "tuning_total": tuning_total,
+        "surname_changed": surname_changed,
+    }]})
 
 
 def queue_app_message(guild_id, external_id, author_id, content):

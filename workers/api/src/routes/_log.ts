@@ -11,11 +11,12 @@ export const MANAGE_ROLE_KEY = 'bonus_manage_role_ids'
 
 // Три независимых канала логов. Старый ключ остаётся fallback-ом, чтобы
 // включённые логи не терялись до выбора новых каналов на странице «Журнал действий».
-export type LogKind = 'bonus' | 'contract' | 'contract_delete'
+export type LogKind = 'bonus' | 'contract' | 'contract_delete' | 'promotion'
 const LOG_CHANNEL_KEYS: Record<LogKind, string> = {
   bonus: 'bonus_action_log_channel_id',
   contract: 'contract_action_log_channel_id',
   contract_delete: 'contract_delete_log_channel_id',
+  promotion: 'promotion_action_log_channel_id',
 }
 export const LEGACY_LOG_CHANNEL_KEY = 'action_log_channel_id'
 export const LOG_CHANNEL_SETTING_KEYS = Object.values(LOG_CHANNEL_KEYS)

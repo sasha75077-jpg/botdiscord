@@ -14,6 +14,7 @@ import {
   Banknote,
   Trophy,
   Timer,
+  TrendingUp,
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -36,6 +37,8 @@ export default function UserLayout({ children }: Props) {
     { name: 'Выплаты', href: '/prices', icon: Banknote },
     { name: 'Таблица', href: '/leaderboard', icon: Trophy },
     { name: 'Премия', href: '/reports', icon: ClipboardList },
+    { name: 'Ранги', href: '/ranks', icon: TrendingUp },
+    { name: 'Повышения', href: '/promotions', icon: TrendingUp },
     { name: 'Профиль', href: '/profile', icon: User },
   ];
 

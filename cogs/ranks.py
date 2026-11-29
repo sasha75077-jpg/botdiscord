@@ -1,5 +1,6 @@
 from database import fetch_one, execute, fetch_all, get_setting, set_setting
 import discord
+import json
 
 SYSTEM_MAIN = "main"
 SYSTEM_ALT = "alt"
@@ -197,6 +198,38 @@ async def promotion_status(discord_id: str, guild_id: str, system_type: str):
     return {"ok": False, "msg": "Неизвестная система.", "data": None}
 
 
+async def promo_credit_snapshot(guild_id: str, discord_id: str):
+    """Снимок засчитанных контрактов — сайт показывает, за что начислен повышающий."""
+    rows = await fetch_all(
+        """SELECT pc.id, pc.credit_day, pc.credit_kind, pc.contract_type, pc.contract_id,
+                  c.price, c.ts, c.nickname, c.attachment_urls
+           FROM promo_credits pc
+           LEFT JOIN contracts c ON c.id = pc.contract_id
+           WHERE (pc.guild_id = ? OR pc.guild_id IS NULL OR pc.guild_id = '')
+             AND pc.discord_id = ? AND COALESCE(pc.voided, 0) = 0
+           ORDER BY pc.credit_day DESC, pc.id DESC LIMIT 200""",
+        (guild_id, discord_id),
+    )
+    out = []
+    for r in rows or []:
+        try:
+            shots = json.loads(r.get("attachment_urls") or "[]")
+        except Exception:
+            shots = []
+        out.append({
+            "id": r["id"],
+            "contract_id": r["contract_id"],
+            "day": r["credit_day"],
+            "kind": r["credit_kind"],
+            "type": r["contract_type"],
+            "price": r["price"] or 0,
+            "created_at": r["ts"] or r["credit_day"],
+            "nickname": r["nickname"] or None,
+            "screenshot_url": shots[0] if shots else None,
+        })
+    return out
+
+
 async def create_promo_report(discord_id: str, guild_id: str, system_type: str):
     """Создать отчет на повышение"""
     st = await promotion_status(discord_id, guild_id, system_type)
@@ -233,8 +266,16 @@ async def create_promo_report(discord_id: str, guild_id: str, system_type: str):
     )
     try:
         from services.api_sync import queue_promo_sync
-        queue_promo_sync(str(guild_id), rep["report_id"], str(discord_id),
-                         from_rank=u["current_rank_id"], to_rank=nxt["rank_id"], status="NEW")
+        snapshot = await promo_credit_snapshot(str(guild_id), str(discord_id))
+        st_data = st.get("data") or {}
+        queue_promo_sync(
+            str(guild_id), rep["report_id"], str(discord_id),
+            from_rank=u["current_rank_id"], to_rank=nxt["rank_id"],
+            status="NEW", system_type=system_type,
+            have_family=st_data.get("family_have"), need_family=st_data.get("family_need"),
+            have_personal=st_data.get("tuning_have"), need_personal=st_data.get("tuning_need"),
+            contracts_json=json.dumps(snapshot, ensure_ascii=False),
+        )
     except Exception as e:
         print(f"[api_sync] warn: {e}")
     return {"ok": True, "report_id": rep["report_id"]}

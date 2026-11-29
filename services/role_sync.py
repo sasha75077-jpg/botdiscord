@@ -580,7 +580,8 @@ async def push_users(guild_id: str):
         return 0
     try:
         rows = await fetch_all(
-            "SELECT discord_id, static FROM users WHERE guild_id = ?", (guild_id,))
+            """SELECT discord_id, static, current_rank_id, family_total, tuning_total, surname_changed
+               FROM users WHERE guild_id = ?""", (guild_id,))
     except Exception as e:
         print(f"[users-push] warn fetch: {e}")
         return 0
@@ -589,11 +590,154 @@ async def push_users(guild_id: str):
     try:
         await asyncio.to_thread(
             _api_post, f"/guilds/{guild_id}/users/sync",
-            {"users": [{"discord_id": r["discord_id"], "static": r.get("static")} for r in rows]})
+            {"users": [{
+                "discord_id": r["discord_id"],
+                "static": r.get("static"),
+                "current_rank_id": r.get("current_rank_id"),
+                "family_total": int(r.get("family_total") or 0),
+                "tuning_total": int(r.get("tuning_total") or 0),
+                "surname_changed": int(r.get("surname_changed") or 0),
+            } for r in rows]})
         return len(rows)
     except Exception as e:
         print(f"[users-push] warn api: {e}")
         return 0
+
+
+async def push_promo_credits(guild_id: str):
+    """Засчитанные в повышение контракты → D1 (для сайта)."""
+    if not SYNC_SECRET:
+        return 0
+    try:
+        rows = await fetch_all(
+            """SELECT id, discord_id, credit_day, credit_kind, contract_type, contract_id,
+                      voided, voided_reason, created_at
+               FROM promo_credits WHERE guild_id = ? OR guild_id IS NULL OR guild_id = ''
+               ORDER BY id ASC LIMIT 5000""", (guild_id,))
+    except Exception as e:
+        print(f"[promo-credits] warn fetch: {e}")
+        return 0
+    credits = [{
+        "id": r["id"], "discord_id": r["discord_id"], "credit_day": r["credit_day"],
+        "credit_kind": r["credit_kind"], "contract_type": r["contract_type"],
+        "contract_id": r["contract_id"], "voided": int(r.get("voided") or 0),
+        "voided_reason": r.get("voided_reason"), "created_at": r.get("created_at"),
+    } for r in rows or []]
+    for i in range(0, len(credits), 200):
+        try:
+            await asyncio.to_thread(
+                _api_post, f"/guilds/{guild_id}/promo-credits/sync",
+                {"credits": credits[i:i + 200]})
+        except Exception as e:
+            print(f"[promo-credits] warn api: {e}")
+            break
+    return len(credits)
+
+
+async def poll_site_promotions(bot=None):
+    """Подхватить отчёты и решения с сайта (аналог poll_site_bonus)."""
+    global _POLL_BOT
+    _POLL_BOT = bot
+    if not SYNC_SECRET or bot is None:
+        return
+    try:
+        guilds = await fetch_all("SELECT guild_id FROM guilds WHERE is_active = 1")
+    except Exception as e:
+        print(f"[promo-poll] warn guilds: {e}")
+        return
+    for g in guilds:
+        gid = str(g["guild_id"])
+        guild = bot.get_guild(int(gid)) if gid.isdigit() else None
+        if guild is None and gid.isdigit():
+            try:
+                guild = await bot.fetch_guild(int(gid))
+            except Exception:
+                pass
+        if guild is None:
+            continue
+        cursor = await get_setting("promo_poll_cursor", gid) or "1970-01-01 00:00:00"
+        try:
+            data = await asyncio.to_thread(
+                _api_get, f"/guilds/{gid}/promotion-reports?since={urllib.parse.quote(cursor)}")
+        except Exception as e:
+            print(f"[promo-poll] warn api {gid}: {e}")
+            continue
+        rows = (data or {}).get("reports", []) if isinstance(data, dict) else []
+        newest = cursor
+        for r in rows or []:
+            ts = str(r.get("updated_at") or r.get("created_at") or "")
+            if ts > newest:
+                newest = ts
+            ext = str(r.get("external_id") or "")
+            site_id = int(r.get("id") or 0)
+            status = str(r.get("status") or "pending").lower()
+            if ext.startswith("site:"):
+                local = await fetch_one(
+                    "SELECT report_id, status, msg_id, taken_by FROM promotion_reports WHERE site_external_id = ?",
+                    (ext,))
+                if local is None:
+                    try:
+                        await execute(
+                            """INSERT INTO promotion_reports
+                               (guild_id, discord_id, from_rank_id, to_rank_id, system_type,
+                                submitted_at, status, site_external_id, contracts_json)
+                               VALUES (?, ?, ?, ?, ?, datetime('now'), 'NEW', ?, ?)""",
+                            (gid, str(r.get("discord_id")),
+                             int(r.get("from_rank_id") or 0) or None,
+                             int(r.get("to_rank_id") or 0) or None,
+                             str(r.get("system_type") or "main"), ext,
+                             str(r.get("contracts_json") or "[]")))
+                    except Exception as e:
+                        print(f"[promo-poll] insert warn {gid}: {e}")
+                        continue
+                    local = await fetch_one(
+                        "SELECT report_id, status, msg_id, taken_by FROM promotion_reports WHERE site_external_id = ?",
+                        (ext,))
+                if not local:
+                    continue
+                if status not in ("pending", "approved", "rejected"):
+                    continue
+                # Взятие/решение с сайта синхронизируем в bot.db,
+                # чтобы Discord-ембед и кнопки показывали актуальное состояние.
+                site_taker = str(r.get("taken_by") or "")
+                if site_taker and site_taker != str(local.get("taken_by") or ""):
+                    try:
+                        await execute(
+                            "UPDATE promotion_reports SET taken_by = ?, status = 'TAKEN' WHERE report_id = ?",
+                            (site_taker, int(local["report_id"])))
+                    except Exception as e:
+                        print(f"[promo-poll] taker warn {gid}: {e}")
+                if status == "pending" and not local.get("msg_id"):
+                    try:
+                        from cogs.admin_panel import post_promo_report_message
+                        await post_promo_report_message(bot, int(local["report_id"]))
+                    except Exception as e:
+                        print(f"[promo-poll] post warn {gid}: {e}")
+                elif status in ("approved", "rejected") and str(local["status"]).upper() in ("NEW", "TAKEN"):
+                    try:
+                        from cogs.admin_panel import apply_site_promo_decision
+                        await apply_site_promo_decision(
+                            bot, gid, int(local["report_id"]), status,
+                            str(r.get("reviewed_by") or ""), str(r.get("reason") or ""))
+                    except Exception as e:
+                        print(f"[promo-poll] decision warn {gid}: {e}")
+            elif ext.isdigit() and r.get("pending_bot_sync") and status in ("approved", "rejected"):
+                local = await fetch_one(
+                    "SELECT report_id, status FROM promotion_reports WHERE report_id = ?",
+                    (int(ext),))
+                if local and str(local["status"]).upper() in ("NEW", "TAKEN"):
+                    try:
+                        from cogs.admin_panel import apply_site_promo_decision
+                        await apply_site_promo_decision(
+                            bot, gid, int(local["report_id"]), status,
+                            str(r.get("reviewed_by") or ""), str(r.get("reason") or ""))
+                    except Exception as e:
+                        print(f"[promo-poll] discord decision warn {gid}: {e}")
+        if newest > cursor:
+            try:
+                await set_setting("promo_poll_cursor", newest, gid)
+            except Exception as e:
+                print(f"[promo-poll] cursor warn {gid}: {e}")
 
 
 SQLITE_INT_MAX = 9223372036854775807

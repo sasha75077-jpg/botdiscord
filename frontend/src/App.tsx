@@ -39,6 +39,8 @@ import RanksPage from '@/pages/RanksPage';
 import LeaderboardPage from '@/pages/LeaderboardPage';
 import ActivationsPage from '@/pages/admin/ActivationsPage';
 import MyCooldownsPage from '@/pages/user/MyCooldownsPage';
+import PromotionsPage from '@/pages/promotions/PromotionsPage';
+import PromotionDetailPage from '@/pages/promotions/PromotionDetailPage';
 
 // Layouts
 import OwnerLayout from '@/layouts/OwnerLayout';
@@ -153,6 +155,8 @@ function App() {
           <Route path="/guilds/:guildId/online" element={<OnlineUsersPage />} />
           <Route path="/guilds/:guildId/ranks" element={<RanksPage />} />
           <Route path="/guilds/:guildId/activations" element={<ActivationsPage />} />
+          <Route path="/guilds/:guildId/promotions" element={<PromotionsPage />} />
+          <Route path="/guilds/:guildId/promotions/:id" element={<PromotionDetailPage />} />
           <Route path="/guilds" element={<div>Guilds Management</div>} />
           <Route path="/guilds/:guildId" element={<div>Guild Details</div>} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -187,6 +191,10 @@ function App() {
           <Route path="/reports" element={<BonusPage />} />
           <Route path="/ranks" element={<RanksPage />} />
           <Route path="/leaderboard" element={<LeaderboardPage />} />
+          <Route path="/promotions" element={<PromotionsPage />} />
+          <Route path="/promotions/:id" element={<PromotionDetailPage />} />
+          <Route path="/guilds/:guildId/promotions" element={<PromotionsPage />} />
+          <Route path="/guilds/:guildId/promotions/:id" element={<PromotionDetailPage />} />
           <Route path="/users" element={<UsersPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/panels" element={<PanelsPage />} />
@@ -215,7 +223,10 @@ function App() {
           <Route path="/applications/:id" element={<ApplicationDetailPage />} />
           <Route path="/prices" element={<PricesPage />} />
           <Route path="/reports" element={<BonusPage />} />
+          <Route path="/ranks" element={<RanksPage />} />
           <Route path="/leaderboard" element={<LeaderboardPage />} />
+          <Route path="/promotions" element={<PromotionsPage />} />
+          <Route path="/promotions/:id" element={<PromotionDetailPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -241,6 +252,8 @@ function App() {
         <Route path="/reports" element={<BonusPage />} />
         <Route path="/ranks" element={<RanksPage />} />
         <Route path="/leaderboard" element={<LeaderboardPage />} />
+        <Route path="/promotions" element={<PromotionsPage />} />
+        <Route path="/promotions/:id" element={<PromotionDetailPage />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

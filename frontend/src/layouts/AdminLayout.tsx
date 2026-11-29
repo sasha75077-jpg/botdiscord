@@ -42,6 +42,7 @@ export default function AdminLayout({ children }: Props) {
     { name: 'Журнал действий', href: '/action-logs', icon: ScrollText },
     { name: 'В сети', href: '/online', icon: Radio },
     { name: 'Ранги', href: '/ranks', icon: TrendingUp },
+    { name: 'Повышения', href: '/promotions', icon: TrendingUp },
     { name: 'Таблица', href: '/leaderboard', icon: Trophy },
     { name: 'Заявки', href: '/applications', icon: ClipboardList },
     { name: 'Выплаты', href: '/prices', icon: Banknote },
