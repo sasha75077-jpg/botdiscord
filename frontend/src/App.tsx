@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/authStore';
 import {
   authApi,
@@ -43,6 +44,7 @@ import PromotionsPage from '@/pages/promotions/PromotionsPage';
 import PromotionDetailPage from '@/pages/promotions/PromotionDetailPage';
 import DocsPage from '@/pages/DocsPage';
 import OwnerProfilePage from '@/pages/OwnerProfilePage';
+import FamilyGatePage, { type FamilyStatus } from '@/pages/FamilyGatePage';
 
 // Layouts
 import OwnerLayout from '@/layouts/OwnerLayout';
@@ -52,6 +54,17 @@ import UserLayout from '@/layouts/UserLayout';
 function App() {
   const { isAuthenticated, user, login, accessToken } = useAuthStore();
   const [sessionReady, setSessionReady] = useState(false);
+  const location = useLocation();
+
+  // Discord-пользователь без ролей семьи видит окно заявки сразу после входа.
+  const familyGateActive = !!user && user.user_type === 'discord' && user.role === 'user';
+  const { data: familyStatus, isLoading: familyStatusLoading, isError: familyStatusError } = useQuery<FamilyStatus>({
+    queryKey: ['family-status', user?.discord_id, user?.guild_id],
+    queryFn: async () => (await authApi.familyStatus()).data,
+    enabled: familyGateActive,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
 
   // Тихо обновить сессию при загрузке: роль могла измениться (сверка выдала права).
   // refresh выдает токены уже с актуальной ролью из базы.
@@ -119,6 +132,18 @@ function App() {
         Загрузка сессии...
       </div>
     );
+  }
+
+  const gateExempt = ['/docs', '/login', '/auth/callback'].includes(location.pathname);
+  if (familyGateActive && !familyStatusError && !gateExempt) {
+    if (familyStatusLoading || !familyStatus) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-dark-900 text-gray-300">
+          Проверяю роли в Discord...
+        </div>
+      );
+    }
+    if (!familyStatus.in_family) return <FamilyGatePage status={familyStatus} />;
   }
 
   if (!isAuthenticated) {

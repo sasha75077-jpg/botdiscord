@@ -14,7 +14,9 @@ function weekLocked(weekEnd: string): boolean {
 
 function mskWeek(offset = 0): { start: string; end: string } {
   const now = new Date(Date.now() + 3 * 3600000);
-  const day = (now.getUTCDay() + 6) % 7;
+  let day = (now.getUTCDay() + 6) % 7;
+  // Понедельник 00:00-06:59 МСК — ещё предыдущая неделя (до 07:00).
+  if (day === 0 && now.getUTCHours() < 7) day = 7;
   const mon = new Date(Date.UTC(
     now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - day + offset * 7
   ));
@@ -187,6 +189,7 @@ export default function BonusPage() {
     staleTime: 0,
     refetchInterval: 10000,
   });
+  const noApprovedThisWeek = !canManage && !!preview && (Number(preview.count) || 0) === 0;
 
   function dayOf(createdAt: string): string {
     const s = (createdAt || '').trim();
@@ -254,11 +257,13 @@ export default function BonusPage() {
         </h1>
         <button
           onClick={() => submit.mutate()}
-          disabled={submit.isPending || locked || weekOffset !== 0 || usingCustom}
+          disabled={submit.isPending || locked || weekOffset !== 0 || usingCustom || noApprovedThisWeek}
           className="btn btn-primary flex items-center gap-2 disabled:opacity-40"
-          title={usingCustom || weekOffset !== 0
-            ? 'Подача только за текущую неделю'
-            : locked ? 'Неделя закрыта' : ''}
+          title={noApprovedThisWeek
+            ? 'Нет одобренных контрактов за текущую неделю'
+            : usingCustom || weekOffset !== 0
+              ? 'Подача только за текущую неделю'
+              : locked ? 'Неделя закрыта' : ''}
         >
           <Send size={18} /> Подать за неделю
         </button>
@@ -418,6 +423,11 @@ export default function BonusPage() {
           <p className="text-sm mt-1">
             База {preview.contracts} • ранг +{preview.rank} • тюнинг +{preview.tuning} • итого {preview.total}
           </p>
+          {noApprovedThisWeek && (
+            <p className="text-sm text-amber-700 dark:text-amber-300 mt-2">
+              Нет одобренных контрактов за эту неделю — подача премии недоступна.
+            </p>
+          )}
         </div>
       )}
 

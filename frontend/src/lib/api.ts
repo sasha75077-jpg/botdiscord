@@ -143,6 +143,8 @@ export const authApi = {
     api.post('/auth/switch', { guild_id: guildId }),
 
   getCurrentUser: () => api.get('/auth/me'),
+
+  familyStatus: () => api.get('/auth/family-status'),
 };
 
 // Активные сессии панели (heartbeat раз в 45 сек)

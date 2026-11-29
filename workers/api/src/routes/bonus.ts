@@ -226,6 +226,9 @@ bonus.post('/:guildId/bonus', async (c) => {
     const day = contractDay(String(r.created_at || ''))
     return day && day >= (week_start as string) && day <= (week_end as string)
   })
+  if (inWeek.length === 0) {
+    return c.json({ error: 'Нет одобренных контрактов за текущую неделю — премию подавать нечего' }, 400)
+  }
 
   const res = await c.env.DB.prepare(
     `INSERT INTO bonus_reports (guild_id, reporter_discord_id, recipient_discord_id,

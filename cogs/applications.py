@@ -186,6 +186,24 @@ def parse_id_list(s: str | None) -> list[int]:
     return out
 
 
+async def accept_role_ids(guild: discord.Guild) -> list[int]:
+    """Роли, выдаваемые при принятии заявки.
+
+    Источник — привязки из вкладки «Роли» (family_member_role_ids +
+    first_rank_role_ids). Старый app_accept_roles остаётся только как
+    fallback, если для сервера ничего не привязано.
+    """
+    gid = str(guild.id)
+    fam = parse_id_list(await get_setting("family_member_role_ids", gid))
+    first = parse_id_list(await get_setting("first_rank_role_ids", gid))
+    role_ids = fam + first
+    if not role_ids:
+        # Для старых серверов, где роли заданы только в Discord-панели.
+        raw = await get_setting(SET_ACCEPT_ROLES_KEY, gid) or await get_setting(SET_ACCEPT_ROLES_KEY)
+        role_ids = parse_id_list(raw)
+    return list(dict.fromkeys(role_ids))
+
+
 def parse_single_id(s: str | None) -> int | None:
     if not s:
         return None
@@ -902,8 +920,7 @@ class ApplicationsCog(commands.Cog):
             await execute("UPDATE applications SET temp_role_given=0 WHERE id=?", (app_id,))
 
         if accepted:
-            accept_raw = await get_setting(SET_ACCEPT_ROLES_KEY, str(guild.id)) or await get_setting(SET_ACCEPT_ROLES_KEY)
-            role_ids = parse_id_list(accept_raw)
+            role_ids = await accept_role_ids(guild)
             roles = [guild.get_role(rid) for rid in role_ids]
             roles = [r for r in roles if r is not None]
             if roles:
@@ -1055,6 +1072,11 @@ class ApplicationsCog(commands.Cog):
 
     async def _apply_site_delete(self, guild: discord.Guild, app: dict):
         ext, sid = app.get("external_id"), app.get("id")
+        # Feed сайта использует updated_at >= cursor, поэтому одна и та же
+        # удалённая заявка может вернуться в следующем опросе. Отмечаем
+        # отправку, чтобы сообщение в дискорд ушло ровно один раз.
+        notice_key = f"app_site_delete_notified:{ext or sid or ''}"
+        already_notified = await get_setting(notice_key, str(guild.id)) == "1"
         local = None
         if ext:
             local = await fetch_one("SELECT * FROM applications WHERE id=?", (ext,))
@@ -1069,6 +1091,8 @@ class ApplicationsCog(commands.Cog):
                     await msg.edit(view=None)
             except Exception:
                 pass
+        if already_notified:
+            return
         try:
             ch = await get_log_channel(guild)
             if ch:
@@ -1076,6 +1100,7 @@ class ApplicationsCog(commands.Cog):
                 reason = app.get("delete_reason") or "причина не указана"
                 await ch.send(
                     f"🗑 Заявка #{short} удалена с сайта ({reason}). Повторная подача разрешена.")
+                await set_setting(notice_key, "1", str(guild.id))
         except Exception as e:
             print(f"[ApplicationsCog] site delete log warn: {e}")
 
@@ -1215,8 +1240,7 @@ class ApplicationsCog(commands.Cog):
                     pass
                 await execute("UPDATE applications SET temp_role_given=0 WHERE id=?", (app_id,))
             if accepted:
-                role_ids = parse_id_list(await get_setting(SET_ACCEPT_ROLES_KEY, str(guild.id))
-                                         or await get_setting(SET_ACCEPT_ROLES_KEY))
+                role_ids = await accept_role_ids(guild)
                 roles = [guild.get_role(rid) for rid in role_ids]
                 roles = [r for r in roles if r is not None]
                 if roles:

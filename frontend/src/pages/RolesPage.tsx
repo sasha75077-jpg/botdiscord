@@ -290,7 +290,7 @@ export default function RolesPage() {
         <div className="card">
           <h2 className="text-xl font-bold mb-1">Первый ранг (уже в семье)</h2>
           <p className="text-sm text-gray-500 mb-3">
-            С этими ролями заявку подать нельзя. Ничего не выдается — просто блок.
+            Выдается вместе с ролью члена семьи при принятии заявки. С этими ролями повторную заявку подать нельзя.
           </p>
           <RoleChecklist
             roles={asArray(discordRoles)}

@@ -397,6 +397,95 @@ auth.post('/switch', async (c) => {
   return c.json({ access_token: accessToken, refresh_token: refreshToken })
 })
 
+// GET /auth/family-status —.check whether the Discord user already has one of
+// the bound family/first-rank roles, and which bot servers they are on.
+auth.get('/family-status', async (c) => {
+  const authHeader = c.req.header('Authorization')
+  if (!authHeader?.startsWith('Bearer ')) return c.json({ error: 'Missing authorization' }, 401)
+  const payload = await verifyToken(authHeader.substring(7), c.env.SECRET_KEY)
+  if (!payload || payload.user_type !== 'discord' || !payload.discord_id) {
+    return c.json({ error: 'Invalid token' }, 401)
+  }
+  const discordId = String(payload.discord_id)
+
+  const active = await c.env.DB.prepare(
+    'SELECT guild_id FROM guilds WHERE is_active = 1 ORDER BY added_at ASC'
+  ).all<{ guild_id: string }>()
+  const settingsRows = await c.env.DB.prepare(
+    "SELECT guild_id, setting_value FROM guild_settings WHERE setting_key IN ('family_member_role_ids','first_rank_role_ids')"
+  ).all<{ guild_id: string; setting_value: string }>()
+  const rankRows = await c.env.DB.prepare(
+    'SELECT guild_id, role_id FROM ranks WHERE sort_order = 1'
+  ).all<{ guild_id: string; role_id: number | string }>()
+  const showcaseRows = await c.env.DB.prepare(
+    'SELECT guild_id, title, invite_url FROM showcase_servers WHERE is_active = 1 ORDER BY sort_order ASC, id ASC'
+  ).all<{ guild_id: string | null; title: string; invite_url: string }>()
+
+  const guilds: Array<{
+    id: string; name: string; icon_url: string | null;
+    member: boolean; has_family_role: boolean;
+    invite_url: string | null; invite_title: string | null;
+  }> = []
+  let inFamily = false
+
+  for (const g of active.results) {
+    const roleIds = new Set<string>()
+    for (const r of settingsRows.results) {
+      if (r.guild_id !== g.guild_id) continue
+      String(r.setting_value || '').split(',')
+        .map((id) => id.trim()).filter(Boolean).forEach((id) => roleIds.add(id))
+    }
+    const rank = rankRows.results.find((r) => r.guild_id === g.guild_id)
+    if (rank) roleIds.add(String(rank.role_id))
+
+    const invites = showcaseRows.results.filter((s) => s.guild_id === g.guild_id)
+    let member = false
+    let hasFamilyRole = false
+    let name = g.guild_id
+    let iconUrl: string | null = null
+
+    if (c.env.DISCORD_BOT_TOKEN) {
+      try {
+        const headers = { Authorization: `Bot ${c.env.DISCORD_BOT_TOKEN}` }
+        const memberResp = await fetch(
+          `${c.env.DISCORD_API_ENDPOINT}/guilds/${g.guild_id}/members/${discordId}`,
+          { headers }
+        )
+        member = memberResp.ok
+        if (member) {
+          const m = await memberResp.json<{ roles?: string[] }>()
+          hasFamilyRole = (m.roles || []).some((r) => roleIds.has(String(r)))
+          if (hasFamilyRole) inFamily = true
+        }
+        const guildResp = await fetch(`${c.env.DISCORD_API_ENDPOINT}/guilds/${g.guild_id}`, { headers })
+        if (guildResp.ok) {
+          const gd = await guildResp.json<{ name?: string; icon?: string | null }>()
+          name = gd.name || name
+          iconUrl = gd.icon
+            ? `https://cdn.discordapp.com/icons/${g.guild_id}/${gd.icon}.png?size=64`
+            : null
+        }
+      } catch { /* ignore */ }
+    }
+
+    guilds.push({
+      id: g.guild_id,
+      name,
+      icon_url: iconUrl,
+      member,
+      has_family_role: hasFamilyRole,
+      invite_url: invites[0]?.invite_url || null,
+      invite_title: invites[0]?.title || null,
+    })
+  }
+
+  return c.json({
+    in_family: inFamily,
+    guild_id: payload.guild_id || null,
+    guilds,
+  })
+})
+
 // GET /auth/me
 auth.get('/me', async (c) => {
   const authHeader = c.req.header('Authorization')

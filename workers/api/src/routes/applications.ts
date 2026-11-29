@@ -203,12 +203,19 @@ async function checkApplicant(env: Env, guildId: string, discordId: string): Pro
   const famRow = await env.DB.prepare(
     "SELECT setting_value FROM guild_settings WHERE guild_id = ? AND setting_key = 'family_member_role_ids'"
   ).bind(guildId).first<{ setting_value: string }>()
-  const firstRow = await env.DB.prepare(
+  let firstRaw = (await env.DB.prepare(
     "SELECT setting_value FROM guild_settings WHERE guild_id = ? AND setting_key = 'first_rank_role_ids'"
-  ).bind(guildId).first<{ setting_value: string }>()
+  ).bind(guildId).first<{ setting_value: string }>())?.setting_value || ''
+  if (!firstRaw.trim()) {
+    // Fallback: первый ранг из таблицы рангов, если привязку ещё не сохранили.
+    const rankRow = await env.DB.prepare(
+      'SELECT role_id FROM ranks WHERE guild_id = ? AND sort_order = 1 LIMIT 1'
+    ).bind(guildId).first<{ role_id: number | string }>()
+    firstRaw = rankRow ? String(rankRow.role_id) : ''
+  }
   const famIds = [
     ...(famRow?.setting_value || '').split(','),
-    ...(firstRow?.setting_value || '').split(','),
+    ...firstRaw.split(','),
   ].map((s) => s.trim()).filter(Boolean)
   if (famIds.length === 0) return null
 
