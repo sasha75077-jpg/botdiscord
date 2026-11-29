@@ -213,6 +213,22 @@ export const contractsApi = {
   stats: (guildId: string) => api.get(`/guilds/${guildId}/contracts/stats`),
 };
 
+// Активация контрактов и КД (источник истины — D1 через Worker)
+export const activationsApi = {
+  list: (guildId: string, params?: any) =>
+    api.get(`/guilds/${guildId}/contract-activations`, { params }),
+  config: (guildId: string) =>
+    api.get(`/guilds/${guildId}/contract-activations/config`),
+  activate: (guildId: string, data: { contract_type: string; discord_id?: string; note?: string }) =>
+    api.post(`/guilds/${guildId}/contract-activations/activate`, data),
+  complete: (guildId: string, data: { id?: number; contract_type?: string; discord_id?: string }) =>
+    api.post(`/guilds/${guildId}/contract-activations/complete`, data),
+  remind: (guildId: string, id: number) =>
+    api.post(`/guilds/${guildId}/contract-activations/remind`, { id }),
+  reset: (guildId: string, id: number) =>
+    api.post(`/guilds/${guildId}/contract-activations/reset`, { id }),
+};
+
 // Users API
 export const usersApi = {
   getMe: (guildId: string) => api.get(`/guilds/${guildId}/users/me`),

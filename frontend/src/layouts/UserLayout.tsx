@@ -13,6 +13,7 @@ import {
   X,
   Banknote,
   Trophy,
+  Timer,
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -30,6 +31,7 @@ export default function UserLayout({ children }: Props) {
   const navigation = [
     { name: 'Дашборд', href: '/', icon: LayoutDashboard },
     { name: 'Мои контракты', href: '/contracts', icon: FileText },
+    { name: 'Мои КД', href: '/my-cooldowns', icon: Timer },
     { name: 'Заявки', href: '/applications', icon: ClipboardList },
     { name: 'Выплаты', href: '/prices', icon: Banknote },
     { name: 'Таблица', href: '/leaderboard', icon: Trophy },

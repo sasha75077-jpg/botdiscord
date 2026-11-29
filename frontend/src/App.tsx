@@ -37,6 +37,8 @@ import BonusPage from '@/pages/BonusPage';
 import ProfilePage from '@/pages/ProfilePage';
 import RanksPage from '@/pages/RanksPage';
 import LeaderboardPage from '@/pages/LeaderboardPage';
+import ActivationsPage from '@/pages/admin/ActivationsPage';
+import MyCooldownsPage from '@/pages/user/MyCooldownsPage';
 
 // Layouts
 import OwnerLayout from '@/layouts/OwnerLayout';
@@ -150,6 +152,7 @@ function App() {
           <Route path="/guilds/:guildId/action-logs" element={<ActionLogsPage />} />
           <Route path="/guilds/:guildId/online" element={<OnlineUsersPage />} />
           <Route path="/guilds/:guildId/ranks" element={<RanksPage />} />
+          <Route path="/guilds/:guildId/activations" element={<ActivationsPage />} />
           <Route path="/guilds" element={<div>Guilds Management</div>} />
           <Route path="/guilds/:guildId" element={<div>Guild Details</div>} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -176,6 +179,8 @@ function App() {
           <Route path="/contracts" element={<ContractsPage />} />
           <Route path="/contracts/new" element={<NewContractPage />} />
           <Route path="/contracts/:id" element={<ContractDetailPage />} />
+          <Route path="/activations" element={<ActivationsPage />} />
+          <Route path="/guilds/:guildId/activations" element={<ActivationsPage />} />
           <Route path="/applications" element={<ApplicationsPage />} />
           <Route path="/applications/new" element={<NewApplicationPage />} />
           <Route path="/applications/:id" element={<ApplicationDetailPage />} />
@@ -204,6 +209,7 @@ function App() {
           <Route path="/contracts" element={<ContractsPage />} />
           <Route path="/contracts/new" element={<NewContractPage />} />
           <Route path="/contracts/:id" element={<ContractDetailPage />} />
+          <Route path="/my-cooldowns" element={<MyCooldownsPage />} />
           <Route path="/applications" element={<ApplicationsPage />} />
           <Route path="/applications/new" element={<NewApplicationPage />} />
           <Route path="/applications/:id" element={<ApplicationDetailPage />} />
@@ -231,6 +237,7 @@ function App() {
         <Route path="/applications/new" element={<NewApplicationPage />} />
         <Route path="/applications/:id" element={<ApplicationDetailPage />} />
         <Route path="/prices" element={<PricesPage />} />
+        <Route path="/my-cooldowns" element={<MyCooldownsPage />} />
         <Route path="/reports" element={<BonusPage />} />
         <Route path="/ranks" element={<RanksPage />} />
         <Route path="/leaderboard" element={<LeaderboardPage />} />

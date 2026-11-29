@@ -19,6 +19,7 @@ import {
   Trophy,
   ScrollText,
   Radio,
+  Activity,
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -34,6 +35,7 @@ export default function AdminLayout({ children }: Props) {
   const navigation = [
     { name: 'Дашборд', href: '/', icon: LayoutDashboard },
     { name: 'Контракты', href: '/contracts', icon: FileText },
+    { name: 'Активации', href: '/activations', icon: Activity },
     { name: 'Премия', href: '/reports', icon: ClipboardList },
     { name: 'Пользователи', href: '/users', icon: Users },
     { name: 'Роли', href: '/roles', icon: Shield },

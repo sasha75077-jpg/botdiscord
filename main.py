@@ -70,6 +70,9 @@ class MyBot(commands.Bot):
         await self.load_extension("cogs.contract_submit")
         print("[LOADED] cogs.contract_submit")
 
+        await self.load_extension("cogs.contract_activations")
+        print("[LOADED] cogs.contract_activations")
+
         self.add_view(PublicProfilePanelView())
 
         # Multi-guild: синхронизировать команды для всех серверов

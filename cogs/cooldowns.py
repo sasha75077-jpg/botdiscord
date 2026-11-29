@@ -19,7 +19,9 @@ GLOBAL_COOLDOWNS = {
 }
 
 TUNING_TITLE = "Тюнинг"
-TUNING_DEFAULT_SECONDS = 4 * 3600
+TUNING_DEFAULT_SECONDS = 2 * 3600
+COURIER_FOOD_TITLE = "Курьер фастфуда"
+COURIER_FOOD_DEFAULT_SECONDS = 90 * 60
 
 
 def utc_now() -> datetime:
@@ -68,6 +70,10 @@ def global_cd_key(code: str) -> str:
 
 def tuning_cd_key(discord_id: int | str) -> str:
     return f"user:{discord_id}:tuning"
+
+
+def courier_food_cd_key(discord_id: int | str) -> str:
+    return f"user:{discord_id}:courier_food"
 
 
 async def ensure_cooldowns_table():
@@ -222,19 +228,21 @@ async def build_global_cd_detail_embed(code: str) -> discord.Embed:
 
 
 async def build_personal_tuning_embed(discord_id: str) -> discord.Embed:
-    row = await get_cooldown(tuning_cd_key(discord_id))
+    tuning = await get_cooldown(tuning_cd_key(discord_id))
+    courier = await get_cooldown(courier_food_cd_key(discord_id))
 
     embed = discord.Embed(
         title="🕓 Личные откаты",
-        description="Здесь отображается ваш личный откат на контракт \"Тюнинг\".",
+        description="Тюнинг — 2 часа, курьер фастфуда — 1 час 30 минут.",
         color=0x9B7BFF,
     )
 
-    if row and row["is_active"]:
-        embed.add_field(name="Тюнинг", value=f"⏳ Осталось: {row['remaining_text']}", inline=False)
-        embed.add_field(name="До", value=fmt_dt(row.get("expires_dt")), inline=False)
-    else:
-        embed.add_field(name="Тюнинг", value="✅ Готово", inline=False)
+    for title, row in ((TUNING_TITLE, tuning), (COURIER_FOOD_TITLE, courier)):
+        if row and row["is_active"]:
+            value = f"⏳ Осталось: {row['remaining_text']}\nДо: {fmt_dt(row.get('expires_dt'))}"
+        else:
+            value = "✅ Готово"
+        embed.add_field(name=title, value=value, inline=False)
 
     return embed
 
@@ -461,6 +469,24 @@ class PersonalTuningCooldownView(discord.ui.View):
         )
         await self.redraw(interaction)
 
+    @discord.ui.button(label="🍔 Курьер: запустить", style=discord.ButtonStyle.success)
+    async def courier_start_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        uid = str(interaction.user.id)
+        await set_cooldown(
+            cooldown_key=courier_food_cd_key(uid),
+            cooldown_type="courier_food",
+            duration_seconds=COURIER_FOOD_DEFAULT_SECONDS,
+            owner_discord_id=uid,
+            started_by=uid,
+        )
+        await self.redraw(interaction)
+
+    @discord.ui.button(label="🍔 Курьер: сбросить", style=discord.ButtonStyle.secondary)
+    async def courier_reset_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        uid = str(interaction.user.id)
+        await clear_cooldown(courier_food_cd_key(uid))
+        await self.redraw(interaction)
+
     @discord.ui.button(label="🗑 Сбросить", style=discord.ButtonStyle.danger)
     async def reset_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         uid = str(interaction.user.id)
@@ -579,9 +605,10 @@ class CooldownsCog(commands.Cog):
 
                 print(f"[CooldownsCog] processing key={cd_key}, type={cd_type}")
 
-                if cd_type == "tuning":
+                if cd_type in ("tuning", "courier_food"):
                     owner_id = row.get("owner_discord_id")
-                    print(f"[CooldownsCog] tuning owner_id={owner_id}")
+                    personal_title = TUNING_TITLE if cd_type == "tuning" else COURIER_FOOD_TITLE
+                    print(f"[CooldownsCog] personal {cd_type} owner_id={owner_id}")
 
                     if owner_id and str(owner_id).isdigit():
                         user = self.bot.get_user(int(owner_id))
@@ -596,7 +623,8 @@ class CooldownsCog(commands.Cog):
                         if user is not None:
                             try:
                                 await user.send(
-                                    "✅ Ваш контракт **Тюнинг** откатился. Вы можете взять новый личный контракт."
+                                    f"✅ Ваш контракт **{personal_title}** откатился. "
+                                    "Вы можете взять новый личный контракт."
                                 )
                                 print(f"[CooldownsCog] DM sent to user {owner_id}")
                             except discord.Forbidden as e:
