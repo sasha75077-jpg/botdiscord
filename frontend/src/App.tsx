@@ -41,6 +41,8 @@ import ActivationsPage from '@/pages/admin/ActivationsPage';
 import MyCooldownsPage from '@/pages/user/MyCooldownsPage';
 import PromotionsPage from '@/pages/promotions/PromotionsPage';
 import PromotionDetailPage from '@/pages/promotions/PromotionDetailPage';
+import DocsPage from '@/pages/DocsPage';
+import OwnerProfilePage from '@/pages/OwnerProfilePage';
 
 // Layouts
 import OwnerLayout from '@/layouts/OwnerLayout';
@@ -135,6 +137,7 @@ function App() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/auth/callback" element={<DiscordCallbackPage />} />
+        <Route path="/docs" element={<DocsPage />} />
         <Route path="*" element={<ShowcasePage />} />
       </Routes>
     );
@@ -147,6 +150,8 @@ function App() {
       <OwnerLayout>
         <Routes>
           <Route path="/" element={<OwnerDashboard />} />
+          <Route path="/profile" element={<OwnerProfilePage />} />
+          <Route path="/docs" element={<DocsPage />} />
           <Route path="/owner/settings" element={<OwnerSettingsPage />} />
           <Route path="/owner/showcase" element={<ShowcaseManagePage />} />
           <Route path="/prices" element={<PricesPage />} />
@@ -179,6 +184,8 @@ function App() {
       <AdminLayout>
         <Routes>
           <Route path="/" element={<AdminDashboard />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/docs" element={<DocsPage />} />
           <Route path="/guilds/:guildId" element={<AdminDashboard />} />
           <Route path="/guilds/:guildId/roles" element={<RolesPage />} />
           <Route path="/roles" element={<RolesPage />} />
@@ -234,6 +241,7 @@ function App() {
           <Route path="/promotions" element={<PromotionsPage />} />
           <Route path="/promotions/:id" element={<PromotionDetailPage />} />
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/docs" element={<DocsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </UserLayout>
@@ -261,6 +269,7 @@ function App() {
         <Route path="/promotions" element={<PromotionsPage />} />
         <Route path="/promotions/:id" element={<PromotionDetailPage />} />
         <Route path="/profile" element={<ProfilePage />} />
+        <Route path="/docs" element={<DocsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </UserLayout>

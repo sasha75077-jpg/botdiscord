@@ -53,7 +53,7 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-500 to-primary-700 dark:from-dark-900 dark:to-dark-800 px-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold text-white mb-2">Melancholia</h1>
+          <h1 className="text-4xl font-bold text-white mb-2">MajesticBotFam</h1>
           <p className="text-primary-100">Панель управления ботом</p>
         </div>
 
@@ -78,7 +78,7 @@ export default function LoginPage() {
                   : 'text-gray-500 hover:text-gray-700 dark:text-gray-400'
               }`}
             >
-              Owner
+              Владелец
             </button>
           </div>
 

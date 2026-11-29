@@ -2,6 +2,7 @@ import { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import ThemeToggle from '@/components/ThemeToggle';
+import WinterToggle from '@/components/WinterToggle';
 import {
   LayoutDashboard,
   Server,
@@ -11,6 +12,8 @@ import {
   X,
   Megaphone,
   ClipboardList,
+  User,
+  BookOpen,
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -29,6 +32,8 @@ export default function OwnerLayout({ children }: Props) {
     { name: 'Витрина', href: '/owner/showcase', icon: Megaphone },
     { name: 'Заявки', href: '/applications', icon: ClipboardList },
     { name: 'Настройки', href: '/settings', icon: Settings },
+    { name: 'Профиль', href: '/profile', icon: User },
+    { name: 'Документация', href: '/docs', icon: BookOpen },
   ];
 
   return (
@@ -50,7 +55,7 @@ export default function OwnerLayout({ children }: Props) {
         <div className="flex flex-col h-full">
           {/* Logo */}
           <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-dark-700">
-            <h1 className="text-2xl font-bold text-primary-600">Melancholia</h1>
+            <h1 className="text-2xl font-bold text-primary-600">MajesticBotFam</h1>
             <button
               onClick={() => setSidebarOpen(false)}
               className="lg:hidden text-gray-500 hover:text-gray-700"
@@ -67,7 +72,7 @@ export default function OwnerLayout({ children }: Props) {
               </div>
               <div className="flex-1 min-w-0">
                 <p className="font-medium truncate">{user?.email}</p>
-                <p className="text-xs text-gray-500 dark:text-gray-400">Owner</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">Владелец</p>
               </div>
             </div>
           </div>
@@ -83,9 +88,10 @@ export default function OwnerLayout({ children }: Props) {
                   key={item.name}
                   to={item.href}
                   onClick={() => setSidebarOpen(false)}
-                  className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`nav-switch flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 ${
                     isActive
-                      ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400'
+                      ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400 nav-switch-active'
                       : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-dark-700'
                   }`}
                 >
@@ -123,6 +129,7 @@ export default function OwnerLayout({ children }: Props) {
             <div className="flex-1 lg:flex-none">
               <h2 className="text-xl font-bold">Owner Panel</h2>
             </div>
+            <WinterToggle />
             <ThemeToggle />
           </div>
         </header>

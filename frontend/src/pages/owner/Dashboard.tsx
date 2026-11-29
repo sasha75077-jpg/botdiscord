@@ -32,7 +32,7 @@ export default function OwnerDashboard() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold mb-2">🤖 Melancholia Bot Dashboard</h1>
+        <h1 className="text-3xl font-bold mb-2">🤖 MajesticBotFam Panel</h1>
         <p className="text-gray-600 dark:text-gray-400">
           Управление всеми серверами
         </p>

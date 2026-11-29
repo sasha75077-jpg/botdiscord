@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Melancholia Panel</title>
+    <title>MajesticBotFam Panel</title>
     <!-- Иначе браузер сам лезет в /favicon.ico и получает 404 (GitHub Pages отдаёт 404.html) -->
     <link rel="icon" href="%BASE_URL%favicon.ico" />
     <!--
@@ -30,6 +30,17 @@
           document.documentElement.classList.add('dark');
         }
       } catch (e) {}
+    </script>
+    <script>
+      // Зимний вайб до отрисовки (без мигания): по умолчанию включён.
+      try {
+        var w = JSON.parse(localStorage.getItem('winter-vibe') || '{}');
+        if (w.state === undefined || w.state.enabled !== false) {
+          document.documentElement.classList.add('winter');
+        }
+      } catch (e) {
+        document.documentElement.classList.add('winter');
+      }
     </script>
   </head>
   <body>

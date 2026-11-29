@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Send, CheckCircle, AlertTriangle, Clock, Image as ImageIcon,
 } from 'lucide-react';
 
-const FAMILY_TITLE = '🏠 Melancholia Family — вступи в семью';
+const FAMILY_TITLE = '🏠 MajesticBotFam Family — вступи в семью';
 const FAMILY_DESCRIPTION = `**Наша семья — это не просто сервер.**
 
 • Всегда готовы помочь: с игрой, контрактами, вопросами и новичками.

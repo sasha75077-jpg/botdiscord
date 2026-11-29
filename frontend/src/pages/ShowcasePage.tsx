@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { showcaseApi, asArray } from '@/lib/api';
+import { PANEL_LINKS } from '@/lib/docs';
 import { useAuthStore } from '@/store/authStore';
-import { Server, Users, ExternalLink, LogOut } from 'lucide-react';
+import { Server, Users, ExternalLink, LogOut, BookOpen } from 'lucide-react';
 
 export default function ShowcasePage() {
   const { logout } = useAuthStore();
@@ -17,7 +18,7 @@ export default function ShowcasePage() {
     <div className="min-h-screen bg-gradient-to-br from-primary-500 to-primary-700 dark:from-dark-900 dark:to-dark-800 px-4 py-10">
       <div className="max-w-3xl mx-auto">
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold text-white mb-2">Melancholia</h1>
+          <h1 className="text-4xl font-bold text-white mb-2">MajesticBotFam</h1>
           <p className="text-primary-100">
             Ты пока не состоишь ни в одном нашем Discord-сервере — доступ к панели закрыт.
             Вступай в семью и заходи снова!
@@ -70,6 +71,37 @@ export default function ShowcasePage() {
             ))}
           </div>
         )}
+
+        <div className="card mt-8">
+          <h2 className="text-lg font-bold mb-3 flex items-center gap-2">
+            <BookOpen size={20} /> Панели и документация
+          </h2>
+          <div className="grid gap-2 md:grid-cols-2">
+            {PANEL_LINKS.slice(0, 3).map((link) => (
+              <a
+                key={link.url}
+                href={link.url}
+                target="_blank"
+                rel="noreferrer"
+                className="p-3 rounded-lg border border-gray-200 dark:border-dark-700 hover:bg-gray-50 dark:hover:bg-dark-700 transition-colors"
+              >
+                <p className="font-medium text-primary-700 dark:text-primary-300 flex items-center gap-1">
+                  {link.label} <ExternalLink size={13} />
+                </p>
+                <p className="text-xs text-gray-500 break-all">{link.url}</p>
+              </a>
+            ))}
+            <Link
+              to="/docs"
+              className="p-3 rounded-lg border border-gray-200 dark:border-dark-700 hover:bg-gray-50 dark:hover:bg-dark-700 transition-colors"
+            >
+              <p className="font-medium text-primary-700 dark:text-primary-300 flex items-center gap-1">
+                Документация для игроков <BookOpen size={13} />
+              </p>
+              <p className="text-xs text-gray-500">Заявки, контракты, КД, премии и ранги</p>
+            </Link>
+          </div>
+        </div>
 
         <div className="text-center mt-8 flex items-center justify-center gap-4">
           <Link to="/login" className="text-primary-100 hover:underline text-sm">

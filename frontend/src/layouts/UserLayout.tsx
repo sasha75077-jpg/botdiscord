@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import GuildSwitcher from '@/components/GuildSwitcher';
 import ThemeToggle from '@/components/ThemeToggle';
+import WinterToggle from '@/components/WinterToggle';
 import {
   LayoutDashboard,
   FileText,
@@ -15,6 +16,7 @@ import {
   Trophy,
   Timer,
   TrendingUp,
+  BookOpen,
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -40,6 +42,7 @@ export default function UserLayout({ children }: Props) {
     { name: 'Ранги', href: '/ranks', icon: TrendingUp },
     { name: 'Повышения', href: '/promotions', icon: TrendingUp },
     { name: 'Профиль', href: '/profile', icon: User },
+    { name: 'Документация', href: '/docs', icon: BookOpen },
   ];
 
   return (
@@ -58,7 +61,7 @@ export default function UserLayout({ children }: Props) {
       >
         <div className="flex flex-col h-full">
           <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-dark-700">
-            <h1 className="text-2xl font-bold text-primary-600">Melancholia</h1>
+            <h1 className="text-2xl font-bold text-primary-600">MajesticBotFam</h1>
             <button
               onClick={() => setSidebarOpen(false)}
               className="lg:hidden text-gray-500 hover:text-gray-700"
@@ -101,9 +104,10 @@ export default function UserLayout({ children }: Props) {
                   key={item.name}
                   to={item.href}
                   onClick={() => setSidebarOpen(false)}
-                  className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`nav-switch flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 ${
                     isActive
-                      ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400'
+                      ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400 nav-switch-active'
                       : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-dark-700'
                   }`}
                 >
@@ -139,6 +143,7 @@ export default function UserLayout({ children }: Props) {
               <h2 className="text-xl font-bold">User Panel</h2>
             </div>
             <GuildSwitcher />
+            <WinterToggle />
             <ThemeToggle />
           </div>
         </header>

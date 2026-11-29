@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import GuildSwitcher from '@/components/GuildSwitcher';
 import ThemeToggle from '@/components/ThemeToggle';
+import WinterToggle from '@/components/WinterToggle';
 import {
   LayoutDashboard,
   FileText,
@@ -20,6 +21,7 @@ import {
   ScrollText,
   Radio,
   Activity,
+  BookOpen,
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -31,6 +33,9 @@ export default function AdminLayout({ children }: Props) {
   const location = useLocation();
   const { user, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const showAvatar = !!user?.avatar && !avatarFailed;
+  const adminName = user?.global_name || user?.username || 'Администратор';
 
   const navigation = [
     { name: 'Дашборд', href: '/', icon: LayoutDashboard },
@@ -49,6 +54,8 @@ export default function AdminLayout({ children }: Props) {
     { name: 'Уведомления', href: '/notifications', icon: Bell },
     { name: 'Панели', href: '/panels', icon: LayoutDashboard },
     { name: 'Настройки', href: '/settings', icon: Settings },
+    { name: 'Профиль', href: '/profile', icon: Shield },
+    { name: 'Документация', href: '/docs', icon: BookOpen },
   ];
 
   return (
@@ -67,7 +74,7 @@ export default function AdminLayout({ children }: Props) {
       >
         <div className="flex flex-col h-full">
           <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-dark-700">
-            <h1 className="text-2xl font-bold text-primary-600">Melancholia</h1>
+            <h1 className="text-2xl font-bold text-primary-600">MajesticBotFam</h1>
             <button
               onClick={() => setSidebarOpen(false)}
               className="lg:hidden text-gray-500 hover:text-gray-700"
@@ -78,11 +85,20 @@ export default function AdminLayout({ children }: Props) {
 
           <div className="p-4 border-b border-gray-200 dark:border-dark-700">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-primary-600 flex items-center justify-center text-white font-bold">
-                A
-              </div>
+              {showAvatar ? (
+                <img
+                  src={user!.avatar!}
+                  alt=""
+                  className="w-10 h-10 rounded-full object-cover flex-shrink-0"
+                  onError={() => setAvatarFailed(true)}
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-primary-600 flex items-center justify-center text-white font-bold">
+                  {adminName[0].toUpperCase()}
+                </div>
+              )}
               <div className="flex-1 min-w-0">
-                <p className="font-medium truncate">Admin</p>
+                <p className="font-medium truncate">{adminName}</p>
                 <p className="text-xs text-gray-500 dark:text-gray-400">Администратор</p>
               </div>
             </div>
@@ -98,9 +114,10 @@ export default function AdminLayout({ children }: Props) {
                   key={item.name}
                   to={item.href}
                   onClick={() => setSidebarOpen(false)}
-                  className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`nav-switch flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 ${
                     isActive
-                      ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400'
+                      ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400 nav-switch-active'
                       : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-dark-700'
                   }`}
                 >
@@ -136,6 +153,7 @@ export default function AdminLayout({ children }: Props) {
               <h2 className="text-xl font-bold">Admin Panel</h2>
             </div>
             <GuildSwitcher />
+            <WinterToggle />
             <ThemeToggle />
           </div>
         </header>

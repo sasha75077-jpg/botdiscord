@@ -49,3 +49,127 @@
     @apply bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300;
   }
 }
+
+/* ───────────────────────── Зимний вайб ───────────────────────── */
+
+@keyframes snowfall {
+  0%   { transform: translate3d(0, -10vh, 0); }
+  100% { transform: translate3d(var(--drift), 110vh, 0); }
+}
+
+@keyframes glow-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(1); }
+  50%      { opacity: 0.8;  transform: scale(1.15); }
+}
+
+@keyframes nav-shimmer {
+  0%   { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+  50%  { box-shadow: 0 0 14px 2px rgba(56, 189, 248, 0.35); }
+  100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+}
+
+.winter-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.winter-snow {
+  position: absolute;
+  inset: 0;
+}
+
+.snowflake {
+  position: absolute;
+  top: 0;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 30% 30%, #ffffff 0%, #bae6fd 55%, rgba(125, 211, 252, 0.35) 100%);
+  box-shadow: 0 0 6px 1px rgba(186, 230, 253, 0.75);
+  animation-name: snowfall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.winter-glow {
+  position: absolute;
+  width: 380px;
+  height: 380px;
+  border-radius: 9999px;
+  filter: blur(70px);
+  animation: glow-pulse 7s ease-in-out infinite;
+}
+
+.winter-glow-left {
+  top: -160px;
+  left: -120px;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.35), rgba(168, 85, 247, 0.12) 60%, transparent 75%);
+}
+
+.winter-glow-right {
+  bottom: -180px;
+  right: -120px;
+  background: radial-gradient(circle, rgba(251, 146, 60, 0.3), rgba(250, 204, 21, 0.12) 60%, transparent 75%);
+  animation-delay: -3s;
+}
+
+/* Лёгкий иней и гирлянда на карточках/панелях */
+html.winter .card {
+  position: relative;
+  border: 1px solid rgba(186, 230, 253, 0.45);
+  box-shadow: 0 4px 24px rgba(14, 165, 233, 0.08);
+}
+html.winter .card > * {
+  position: relative;
+  z-index: 1;
+}
+html.winter .card::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: 14px;
+  right: 14px;
+  height: 5px;
+  pointer-events: none;
+  z-index: 0;
+  background-image: radial-gradient(circle, rgba(255, 220, 140, 0.95) 0 2px, transparent 2.5px);
+  background-size: 28px 5px;
+  opacity: 0.6;
+  animation: glow-pulse 6s ease-in-out infinite;
+}
+html.winter.dark .card {
+  border-color: rgba(125, 211, 252, 0.18);
+  box-shadow: 0 4px 28px rgba(56, 189, 248, 0.09);
+}
+html.winter.dark .card::after {
+  opacity: 0.4;
+}
+
+/* Подсвечиваемые «переключатели» в навигации */
+html.winter nav a[aria-current="page"] {
+  animation: nav-shimmer 3.5s ease-in-out infinite;
+}
+html.winter nav a:hover {
+  background-image: linear-gradient(90deg, rgba(56, 189, 248, 0.12), transparent);
+}
+
+/* Навигация как подсвечиваемые переключатели */
+.nav-switch {
+  position: relative;
+  border-left: 3px solid transparent;
+}
+.nav-switch:hover {
+  border-left-color: rgba(56, 189, 248, 0.55);
+  padding-left: calc(1rem + 2px);
+}
+.nav-switch-active {
+  border-left-color: #0ea5e9;
+  background-image: linear-gradient(90deg, rgba(14, 165, 233, 0.14), transparent 85%);
+}
+html.winter .nav-switch-active {
+  border-left-color: #7dd3fc;
+  animation: nav-shimmer 3.5s ease-in-out infinite;
+}
+

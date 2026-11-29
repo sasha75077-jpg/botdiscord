@@ -32,6 +32,14 @@ function Bar({ done, need }: { done: number; need: number | null }) {
 const money = (v: number) =>
   new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(Number(v) || 0);
 
+const ROLE_LABELS: Record<string, string> = {
+  owner: 'Владелец',
+  admin: 'Администратор',
+  recruiter: 'Рекрутер',
+  user: 'Пользователь',
+  stranger: 'Гость',
+};
+
 export default function ProfilePage() {
   const { user } = useAuthStore();
   const guildId = user?.guild_id || '';
@@ -62,9 +70,14 @@ export default function ProfilePage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-3xl font-bold flex items-center gap-2">
-        <UserIcon size={28} /> Мой профиль
-      </h1>
+      <div className="flex items-center justify-between gap-4 flex-wrap">
+        <h1 className="text-3xl font-bold flex items-center gap-2">
+          <UserIcon size={28} /> Мой профиль
+        </h1>
+        <Link to="/docs" className="btn btn-secondary inline-flex items-center gap-2">
+          Документация <FileText size={16} />
+        </Link>
+      </div>
 
       {msg && (
         <div
@@ -102,7 +115,9 @@ export default function ProfilePage() {
               <p className="text-sm text-gray-600 dark:text-gray-400">Discord ID</p>
               <p className="font-mono font-semibold truncate">{user?.discord_id || user?.email}</p>
               <p className="text-sm text-gray-600 dark:text-gray-400 mt-3">Роль на сайте</p>
-              <p className="font-semibold">{user?.role}</p>
+              <p className="font-semibold">
+                {user?.role ? ROLE_LABELS[user.role] || user.role : '—'}
+              </p>
               <p className="text-sm text-gray-600 dark:text-gray-400 mt-3">Ранг в семье</p>
               <p className="text-2xl font-bold text-primary-700 dark:text-primary-300">{data?.my_rank || '—'}</p>
             </div>
