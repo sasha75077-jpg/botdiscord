@@ -160,7 +160,10 @@ class ActivationTypeSelect(discord.ui.Select):
             )
             for t in types[:25]
         ] or [discord.SelectOption(label="Нет типов", value="")]
-        super().__init__(placeholder="Выберите контракт", min_values=1, max_values=1, options=options)
+        super().__init__(
+            placeholder="Выберите контракт", min_values=1, max_values=1,
+            options=options, custom_id="act:type_select",
+        )
 
     async def callback(self, interaction: discord.Interaction):
         view = self.view
