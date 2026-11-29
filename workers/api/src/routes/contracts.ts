@@ -5,6 +5,7 @@ import {
   canDeleteContracts, canManageBonuses, writeActionLog, postLogEmbed,
   actorLabel, clip,
 } from './_log'
+import { contractDetailsText, contractTypeLabel } from '../contract-details'
 
 const contracts = new Hono<{ Bindings: Env }>()
 
@@ -272,21 +273,28 @@ contracts.post('/:guildId/contracts/', async (c) => {
         headers: { Authorization: `Bot ${c.env.DISCORD_BOT_TOKEN}` },
       }).then((r) => (r.ok ? r.json() : null)).catch(() => null) as Promise<{ username?: string } | null>,
     ])
+    const detailText = contractDetailsText(details)
+    const reportFields: Array<{ name: string; value: string; inline: boolean }> = [
+      { name: 'Контракт', value: contractTypeLabel(contractType), inline: true },
+      { name: 'Выплата', value: String(price ?? 0), inline: true },
+      { name: 'Статик #', value: String(staticRow?.static || '—'), inline: true },
+    ]
+    if (nickname && nickname !== who.discord_id) {
+      reportFields.push({ name: 'Сдача', value: String(nickname), inline: true })
+    }
+    if (detailText) {
+      reportFields.push({ name: 'Детали', value: detailText.slice(0, 1024), inline: false })
+    }
+    reportFields.push(
+      { name: 'Username', value: String((discordUser as any)?.username || nickname || who.discord_id), inline: true },
+      { name: 'TAG', value: `<@${who.discord_id}>`, inline: true },
+      { name: 'ID', value: String(who.discord_id), inline: true },
+    )
     const reportEmbed: any = {
       title: 'Отчет по контракту',
       color: 0x2e86de,
       timestamp: new Date().toISOString(),
-      fields: [
-        { name: 'Контракт', value: String(contractType), inline: false },
-        { name: 'Цена', value: String(price ?? 0), inline: false },
-        { name: 'Статик #', value: String(staticRow?.static || '—'), inline: false },
-        { name: 'Username', value: String((discordUser as any)?.username || nickname || who.discord_id), inline: true },
-        { name: 'TAG', value: `<@${who.discord_id}>`, inline: true },
-        { name: 'ID', value: String(who.discord_id), inline: true },
-      ],
-    }
-    if (nickname && nickname !== who.discord_id) {
-      reportEmbed.fields.splice(1, 0, { name: 'Сдача', value: String(nickname), inline: false })
+      fields: reportFields,
     }
     fd.append('payload_json', JSON.stringify({
       content: pings || undefined,

@@ -68,6 +68,30 @@ CONTRACT_CHOICES = [
 ]
 AGITATION_TYPES = {"агитации-маркетплейс", "агитации-wn"}
 
+GOODS_MODES = {
+    "loading": ("Погрузка", {"loading": "YES", "delivery": ""}, 1),
+    "delivery": ("Доставка", {"loading": "", "delivery": "YES"}, 1),
+    "both": ("Погрузка и доставка", {"loading": "YES", "delivery": "YES"}, 2),
+}
+
+FIELD_LABELS = {
+    "price": "Сумма",
+    "fishType": "Вид рыбы",
+    "fishQty": "Количество",
+    "oreType": "Руда",
+    "iron": "Железо",
+    "silver": "Серебро",
+    "copper": "Медь",
+    "tin": "Олово",
+    "gold": "Золото",
+    "loading": "Погрузка",
+    "delivery": "Доставка",
+    "totalUniforms": "Форма",
+    "links": "Ссылки",
+    "wnCategory": "Категория",
+    "wn_screenshots_count": "Скриншотов",
+}
+
 # Поля модалки: (id, label, required, paragraph, placeholder)
 EXTRA_FIELDS: dict[str, list[tuple[str, str, bool, bool, str]]] = {
     "активация": [("price", "Сумма", True, False, "Целое число")],
@@ -77,8 +101,8 @@ EXTRA_FIELDS: dict[str, list[tuple[str, str, bool, bool, str]]] = {
     "металлургия-добыча": [("iron", "Железо", False, False, "0"), ("silver", "Серебро", False, False, "0"),
                            ("copper", "Медь", False, False, "0"), ("tin", "Олово", False, False, "0"),
                            ("gold", "Золото", False, False, "0")],
-    "товары": [("loading", "Погрузка (да/нет)", False, False, "да"),
-               ("delivery", "Доставка (да/нет)", False, False, "да")],
+    # Товары выбираются отдельным меню: погрузка / доставка / оба варианта.
+    "товары": [],
     "ателье": [("totalUniforms", "Количество формы", True, False, "Число")],
     "агитации-маркетплейс": [("links", "Ссылки (каждая с новой строки)", True, True, "https://...")],
     "агитации-wn": [("wnCategory", "Категория", True, False, "Зеленка(чат) или Уведомление")],
@@ -94,12 +118,19 @@ def _yes(v: any) -> bool:
 def _fields_text(fields: dict) -> str:
     parts: list[str] = []
     for k, v in (fields or {}).items():
-        if isinstance(v, list):
-            v = ", ".join(str(x) for x in v)
-        s = str(v)
+        if k == "payout" or k == "images" or k == "attachments" or k == "upload":
+            continue
+        if k in ("loading", "delivery"):
+            s = "Да" if _yes(v) else "Нет"
+        elif k == "wnCategory":
+            s = _norm_wn_category(str(v))
+        elif isinstance(v, list):
+            s = ", ".join(str(x) for x in v)
+        else:
+            s = str(v)
         if len(s) > 300:
             s = s[:300] + "…"
-        parts.append(f"**{k}**: {s}")
+        parts.append(f"**{FIELD_LABELS.get(k, k)}**: {s}")
     return "\n".join(parts) or "—"
 
 
@@ -183,16 +214,27 @@ def payout_details(contract_type: str, fields: dict, attachments_count: int) -> 
 class ContractTypeSelect(discord.ui.Select):
     def __init__(self, cog: "ContractSubmit", allowed_types: list[str]):
         self.cog = cog
-        options = [
-            discord.SelectOption(label=TYPE_LABELS[k], value=k,
-                                 description=f"до {SCREENSHOT_LIMITS[k]} скриншот(ов)")
-            for k in allowed_types
-        ]
+        options = []
+        for k in allowed_types:
+            desc = ("1 или 2 скриншота" if k == "товары"
+                    else f"до {SCREENSHOT_LIMITS[k]} скриншот(ов)")
+            options.append(discord.SelectOption(label=TYPE_LABELS[k], value=k, description=desc))
         super().__init__(placeholder="Выбери тип контракта…", options=options,
                          min_values=1, max_values=1, custom_id="contract_type_select")
 
     async def callback(self, interaction: discord.Interaction):
         ct = self.values[0]
+        if ct == "товары":
+            embed = discord.Embed(
+                title="Товары: что делал?",
+                description=(
+                    "Выбери один вариант — нужен 1 скриншот.\n"
+                    "Если и грузил, и доставлял — выбери «Погрузка и доставка», тогда нужно 2 скриншота."
+                ),
+                color=0x9B59B6,
+            )
+            return await interaction.response.edit_message(
+                embed=embed, view=GoodsModeView(self.cog, interaction.user.id))
         fields_defs = EXTRA_FIELDS.get(ct, [])
         if fields_defs:
             await interaction.response.send_modal(
@@ -200,6 +242,40 @@ class ContractTypeSelect(discord.ui.Select):
             return
         await interaction.response.defer(ephemeral=True)
         await self.cog.start_screenshots(interaction, ct, {}, {})
+
+
+class GoodsModeSelect(discord.ui.Select):
+    def __init__(self, cog: "ContractSubmit"):
+        self.cog = cog
+        options = [
+            discord.SelectOption(label=label, value=key,
+                                 description=f"{limit} скриншот(а)")
+            for key, (label, _fields, limit) in GOODS_MODES.items()
+        ]
+        super().__init__(placeholder="Погрузка / доставка / оба…", options=options,
+                         min_values=1, max_values=1, custom_id="contract_goods_mode")
+
+    async def callback(self, interaction: discord.Interaction):
+        mode = self.values[0]
+        _label, fields, limit = GOODS_MODES[mode]
+        await interaction.response.defer(ephemeral=True)
+        await self.cog.start_screenshots(
+            interaction, "товары", dict(fields), {}, limit_override=limit)
+
+
+class GoodsModeView(discord.ui.View):
+    def __init__(self, cog: "ContractSubmit", user_id: int):
+        super().__init__(timeout=SESSION_TTL)
+        self.cog = cog
+        self.user_id = user_id
+        self.add_item(GoodsModeSelect(cog))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.user.id == self.user_id
+
+    @discord.ui.button(label="Отмена", style=discord.ButtonStyle.gray, custom_id="contract_goods_cancel")
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.edit_message(content="Отменено.", embed=None, view=None)
 
 
 class ContractSetupView(discord.ui.View):
@@ -299,8 +375,6 @@ class ContractModal(discord.ui.Modal):
                 ephemeral=True)
         if ct == "металлургия-добыча" and not any(int(fields.get(k) or 0) > 0 for k in ORE_UNITS):
             return await interaction.response.send_message("❌ Укажи хотя бы один ресурс.", ephemeral=True)
-        if ct == "товары" and not (_yes(fields.get("loading")) or _yes(fields.get("delivery"))):
-            return await interaction.response.send_message("❌ Укажи погрузку или доставку (да).", ephemeral=True)
         if ct == "агитации-маркетплейс" and not fields.get("links"):
             return await interaction.response.send_message("❌ Вставь хотя бы одну ссылку.", ephemeral=True)
         if ct == "агитации-wn":
@@ -367,7 +441,7 @@ class ContractSubmit(commands.Cog):
         embed = discord.Embed(
             title="📝 Мастер контракта",
             description=(
-                "1. Выбери тип контракта.\n"
+                "1. Выбери тип контракта (для товаров — что грузил/доставлял).\n"
                 "2. Заполни поля в модальном окне — выплата посчитается по ценам панели.\n"
                 "3. В личке боту пришли скриншоты и нажми «Готово». Нет скринов — не надо.\n\n"
                 "Если личка закрыта — открой её в настройках сервера."
@@ -380,11 +454,11 @@ class ContractSubmit(commands.Cog):
             ephemeral=True)
 
     async def start_screenshots(self, interaction: discord.Interaction, contract_type: str,
-                                fields: dict, extra: dict):
+                                fields: dict, extra: dict, limit_override: int | None = None):
         guild = interaction.guild
         if guild is None:
             return await interaction.followup.send("❌ Только на сервере.", ephemeral=True)
-        limit = SCREENSHOT_LIMITS.get(contract_type, 10)
+        limit = limit_override if limit_override is not None else SCREENSHOT_LIMITS.get(contract_type, 10)
         count = 0 if limit == 0 else int(extra.get("attachments_count") or 0)
         price = await calc_base_price(contract_type, fields, count)
 
@@ -412,7 +486,7 @@ class ContractSubmit(commands.Cog):
         try:
             dm = await interaction.user.create_dm()
             view = ScreenshotDoneView(self, interaction.user.id)
-            price_hint = f"\n\n💰 Ориентировочная выплата (база): **{_money(price)}**"
+            price_hint = f"\n\n💰 Ориентировочная выплата: **{_money(price)}**"
             if contract_type == "агитации-wn":
                 price_hint += " за скриншот"
             msg = await dm.send(embed=discord.Embed(
@@ -589,11 +663,16 @@ class ContractSubmit(commands.Cog):
 
                 embed = discord.Embed(title="Отчет по контракту", color=0x2E86DE,
                                       timestamp=datetime.now(timezone.utc))
-                embed.add_field(name="Контракт", value=TYPE_LABELS.get(contract_type, contract_type), inline=False)
-                embed.add_field(name="Выплата (база)", value=_money(base_price), inline=False)
-                embed.add_field(name="Статик #", value=str((static or {}).get("static") or "—"), inline=False)
-                if fields:
-                    embed.add_field(name="Детали", value=_fields_text(fields)[:1024] or "—", inline=False)
+                embed.add_field(name="Контракт", value=TYPE_LABELS.get(contract_type, contract_type), inline=True)
+                embed.add_field(name="Выплата", value=_money(base_price), inline=True)
+                embed.add_field(name="Статик #", value=str((static or {}).get("static") or "—"), inline=True)
+
+                details_for_embed = dict(fields)
+                for k, v in payout_details(contract_type, fields, len(attachments)).items():
+                    details_for_embed.setdefault(k, v)
+                if details_for_embed:
+                    embed.add_field(name="Детали", value=_fields_text(details_for_embed)[:1024] or "—", inline=False)
+
                 embed.add_field(name="TAG", value=f"<@{discord_id}>", inline=True)
                 embed.add_field(name="ID", value=discord_id, inline=True)
                 embed.set_footer(text=f"Локальный ID {cid}")
