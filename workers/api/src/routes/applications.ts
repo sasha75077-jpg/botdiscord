@@ -43,7 +43,7 @@ apps.get('/applications/available-guilds', async (c) => {
     return c.json({ error: 'Нужен Discord-вход' }, 403)
   }
   const guildRows = await c.env.DB.prepare(
-    'SELECT guild_id, name FROM guilds WHERE is_active = 1 ORDER BY joined_at ASC'
+    'SELECT guild_id, guild_name AS name FROM guilds WHERE is_active = 1 ORDER BY joined_at ASC'
   ).all<{ guild_id: string; name: string }>()
 
   const result: Array<{

@@ -22,10 +22,11 @@ export default function NewApplicationPage({ embedded = false }: { embedded?: bo
   const [selectedChannelId, setSelectedChannelId] = useState('');
   const [switching, setSwitching] = useState(false);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['my-available-guilds'],
     queryFn: async () => (await applicationsApi.availableGuilds()).data,
     staleTime: 60_000,
+    retry: 1,
   });
 
   const guilds: AvailableGuild[] = asArray(data?.guilds);
@@ -82,6 +83,16 @@ export default function NewApplicationPage({ embedded = false }: { embedded?: bo
 
       {isLoading ? (
         <p className="text-gray-500">Ищу серверы, где ты есть...</p>
+      ) : error ? (
+        <div className="card p-6 text-center">
+          <p className="text-red-600 dark:text-red-400 font-medium">
+            Не удалось загрузить список серверов
+          </p>
+          <p className="text-sm text-gray-500 mt-1">
+            {(error as any)?.response?.data?.error || 'Попробуй ещё раз через минуту.'}
+          </p>
+          <button onClick={() => refetch()} className="btn btn-secondary mt-3">Повторить</button>
+        </div>
       ) : guilds.length === 0 ? (
         <div className="card p-6 text-center text-gray-500">
           Ты не состоишь ни на одном сервере, где есть бот. Вступи на сервер семьи и попробуй снова.
