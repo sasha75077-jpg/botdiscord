@@ -223,6 +223,8 @@ export const activationsApi = {
     api.post(`/guilds/${guildId}/contract-activations/activate`, data),
   complete: (guildId: string, data: { id?: number; contract_type?: string; discord_id?: string }) =>
     api.post(`/guilds/${guildId}/contract-activations/complete`, data),
+  submitPersonal: (guildId: string, contractType: string) =>
+    api.post(`/guilds/${guildId}/contract-activations/submit-personal`, { contract_type: contractType }),
   remind: (guildId: string, id: number) =>
     api.post(`/guilds/${guildId}/contract-activations/remind`, { id }),
   reset: (guildId: string, id: number) =>

@@ -40,7 +40,6 @@ export default function PromotionsPage() {
     : '/ranks';
   const [tab, setTab] = useState<string | undefined>(undefined);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [creditUser, setCreditUser] = useState('');
 
   const { data, isLoading } = useQuery({
     queryKey: ['promotions', guildId, tab],
@@ -49,10 +48,9 @@ export default function PromotionsPage() {
     refetchInterval: 10000,
   });
   const { data: creditsData } = useQuery({
-    queryKey: ['promotion-credits', guildId, creditUser],
-    queryFn: async () =>
-      (await promotionsApi.credits(guildId, isStaff && creditUser ? { discord_id: creditUser } : undefined)).data,
-    enabled: !!guildId,
+    queryKey: ['promotion-credits', guildId],
+    queryFn: async () => (await promotionsApi.credits(guildId)).data,
+    enabled: !!guildId && !isStaff,
   });
 
   const submit = useMutation({
@@ -105,39 +103,36 @@ export default function PromotionsPage() {
           <p className="text-sm text-gray-500 mb-4">
             {p.rank ? `${p.rank} → ${p.next_rank || 'максимальный ранг'}` : 'Ранг не определён'}
           </p>
-          <div className="grid gap-3 md:grid-cols-3 mb-4">
-            <div className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg">
-              <p className="text-xs text-gray-500">Семейные (основная)</p>
-              <p className="font-semibold">{p.family_have} / {p.family_need ?? '—'}</p>
+          <div className="grid gap-3 md:grid-cols-2 mb-4">
+            <div className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg space-y-1">
+              <p className="text-sm font-semibold text-green-700 dark:text-green-300">Основная система — только семейные</p>
+              <p className="text-xs text-gray-500">Дары моря, металлургия-сдача, товары, ателье</p>
+              <p className="text-xl font-bold">{p.family_have} / {p.family_need ?? '—'}</p>
             </div>
-            <div className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg">
-              <p className="text-xs text-gray-500">Семейные (альт)</p>
-              <p className="font-semibold">{p.family_have} / {p.alt_family_need ?? '—'}</p>
-            </div>
-            <div className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg">
-              <p className="text-xs text-gray-500">Личные (тюнинг, курьер)</p>
-              <p className="font-semibold">{p.personal_have} / {p.personal_need ?? '—'}</p>
+            <div className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg space-y-1">
+              <p className="text-sm font-semibold text-blue-700 dark:text-blue-300">Альтернативная — семейные + личные</p>
+              <p className="text-xs text-gray-500">Семейных поменьше; личные: тюнинг, курьер еды</p>
+              <p className="font-semibold">Семейные: {p.family_have} / {p.alt_family_need ?? '—'}</p>
+              <p className="font-semibold">Личные: {p.personal_have} / {p.personal_need ?? '—'}</p>
+              {p.surname_required && (
+                <p className="text-xs">Смена фамилии: {p.surname_changed ? 'выполнена' : 'требуется'}</p>
+              )}
             </div>
           </div>
-          {p.surname_required && (
-            <p className="text-sm mb-3">
-              Смена фамилии: {p.surname_changed ? 'выполнена' : 'требуется'}
-            </p>
-          )}
           <div className="flex gap-2 flex-wrap">
             <button
               className="btn btn-primary flex items-center gap-2 disabled:opacity-40"
               disabled={submit.isPending || active || !submitButtons('main') || !p.next_rank_id}
               onClick={() => submit.mutate('main')}
             >
-              <CheckCircle size={16} /> Подать (основная)
+              <CheckCircle size={16} /> Подать (основная — семейные)
             </button>
             <button
               className="btn btn-primary flex items-center gap-2 disabled:opacity-40"
               disabled={submit.isPending || active || !submitButtons('alt') || !p.next_rank_id}
               onClick={() => submit.mutate('alt')}
             >
-              <CheckCircle size={16} /> Подать (альтернативная)
+              <CheckCircle size={16} /> Подать (альтернативная — семейные + личные)
             </button>
           </div>
           {active && <p className="text-sm text-yellow-600 dark:text-yellow-400 mt-3">У тебя уже есть отчёт на рассмотрении.</p>}
@@ -200,21 +195,15 @@ export default function PromotionsPage() {
         )}
       </div>
 
+      {!isStaff && (
       <div className="card">
         <h2 className="text-xl font-bold mb-1 flex items-center gap-2">
-          <FileText size={20} /> Засчитанные контракты
+          <FileText size={20} /> Мои контракты, засчитанные в повышение
         </h2>
         <p className="text-sm text-gray-500 mb-3">
-          Семейные и личные контракты, которые идут в повышение. Повтор в тот же день не считается.
+          Только принятые контракты, которые идут в повышение: дары моря, металлургия-сдача, товары,
+          ателье, тюнинг и курьер еды. Повтор в тот же день не считается.
         </p>
-        {isStaff && (
-          <input
-            value={creditUser}
-            onChange={(e) => setCreditUser(e.target.value)}
-            placeholder="Discord ID участника (пусто — все)"
-            className="input w-full max-w-md mb-3"
-          />
-        )}
         {credits.length === 0 ? (
           <p className="text-gray-500">Засчитанных контрактов нет.</p>
         ) : (
@@ -248,6 +237,7 @@ export default function PromotionsPage() {
           </div>
         )}
       </div>
+      )}
 
       {isStaff && (
         <div className="flex items-center gap-2 text-sm text-gray-500">

@@ -13,12 +13,16 @@ function useNow() {
   return now;
 }
 
-function leftText(seconds: number) {
-  if (!seconds || seconds <= 0) return 'Готово';
+function durationText(seconds: number) {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
   return [h ? `${h}ч` : '', m ? `${m}м` : '', `${s}с`].filter(Boolean).join(' ');
+}
+
+function leftText(seconds: number) {
+  if (!seconds || seconds <= 0) return 'Готово';
+  return durationText(seconds);
 }
 
 export default function MyCooldownsPage() {
@@ -48,18 +52,12 @@ export default function MyCooldownsPage() {
   const personal: any[] = asArray(configData?.personal_types);
   const myRows = rows.filter((r) => r.scope === 'personal' && r.discord_id === user?.discord_id);
 
-  const activate = useMutation({
-    mutationFn: (contractType: string) => activationsApi.activate(guildId, { contract_type: contractType }),
+  // В юзер-панели личный контракт не «берём»: игрок отмечает, что сдал его,
+  // и сразу запускается КД (тюнинг 2 ч, курьер еды 1 ч 30 мин).
+  const submitPersonal = useMutation({
+    mutationFn: (contractType: string) => activationsApi.submitPersonal(guildId, contractType),
     onSuccess: () => {
-      setMsg({ ok: true, text: 'Личный контракт активирован — оповещение отправлено в Discord' });
-      queryClient.invalidateQueries({ queryKey: ['contract-activations', guildId] });
-    },
-    onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка' }),
-  });
-  const complete = useMutation({
-    mutationFn: (id: number) => activationsApi.complete(guildId, { id }),
-    onSuccess: () => {
-      setMsg({ ok: true, text: 'Контракт завершён, откат запущен' });
+      setMsg({ ok: true, text: 'Личный контракт сдан — откат запущен' });
       queryClient.invalidateQueries({ queryKey: ['contract-activations', guildId] });
     },
     onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка' }),
@@ -91,21 +89,21 @@ export default function MyCooldownsPage() {
           const active = myRows.find((r) => r.contract_type === t.type && r.status === 'active');
           const cd = myRows.find((r) => r.contract_type === t.type && r.status === 'completed');
           const left = cd ? Math.max(0, Math.ceil((Date.parse(cd.cooldown_until || '') - now) / 1000)) : 0;
+          const cdSeconds = Number((configData as any)?.cooldowns?.[t.type] ?? t.cooldown_seconds ?? 0);
           return (
             <div className="card space-y-2" key={t.type}>
               <p className="font-semibold">{t.label} <span className="text-xs text-gray-500">(личный)</span></p>
+              {cdSeconds > 0 && <p className="text-xs text-gray-500">Откат: {durationText(cdSeconds)}</p>}
               <p className={`text-2xl font-bold tabular-nums ${left > 0 ? 'text-orange-600' : 'text-green-600'}`}>
                 {active ? 'Активен' : leftText(left)}
               </p>
-              {active ? (
-                <button className="btn btn-primary" disabled={complete.isPending} onClick={() => complete.mutate(active.id)}>
-                  Завершить контракт
-                </button>
-              ) : (
-                <button className="btn btn-secondary" disabled={left > 0 || activate.isPending} onClick={() => activate.mutate(t.type)}>
-                  {left > 0 ? 'Ожидаем откат' : 'Взять личный контракт'}
-                </button>
-              )}
+              <button
+                className="btn btn-primary"
+                disabled={left > 0 || submitPersonal.isPending}
+                onClick={() => submitPersonal.mutate(t.type)}
+              >
+                {left > 0 ? 'Ожидаем откат' : 'Сдал личный контракт'}
+              </button>
               {cd && left > 0 && (
                 <div className="space-y-2 pt-2 border-t border-gray-200 dark:border-dark-700">
                   <button className="btn btn-secondary btn-sm" onClick={() => {

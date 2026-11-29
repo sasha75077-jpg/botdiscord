@@ -17,10 +17,18 @@ async def build_ranks_embed(guild_id: str) -> discord.Embed:
     main_reqs = {f"{r['rank_from']}->{r['rank_to']}": r["family_contracts"]
                  for r in await fetch_all("SELECT rank_from, rank_to, family_contracts FROM rank_requirements_main", ())}
     alt_reqs = {f"{r['rank_from']}->{r['rank_to']}": r
-                for r in await fetch_all("SELECT rank_from, rank_to, family_contracts, tuning_contracts FROM rank_requirements_alt", ())}
+                for r in await fetch_all(
+                    "SELECT rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change "
+                    "FROM rank_requirements_alt", ())}
 
-    embed = discord.Embed(title="📈 Система повышения", color=0xF1C40F,
-                          description="Основная ветка — семейные контракты.\nАльтернативная — семейные + личные (тюнинг, курьер).")
+    embed = discord.Embed(
+        title="📈 Система повышения", color=0xF1C40F,
+        description=(
+            "Основная — только семейные: дары моря, металлургия-сдача, товары, ателье.\n"
+            "Альтернативная — семейных поменьше + личные (тюнинг, курьер еды).\n"
+            "Активация, агитации и добыча не засчитываются."
+        ),
+    )
     for i, r in enumerate(ranks):
         role_mention = f"<@&{r['role_id']}>" if r.get("role_id") else "—"
         lines = [f"Роль: {role_mention}"]
@@ -28,10 +36,15 @@ async def build_ranks_embed(guild_id: str) -> discord.Embed:
             nxt = ranks[i + 1]
             key = f"{r['id']}->{nxt['id']}"
             mf = main_reqs.get(key)
-            lines.append(f"Основная: семейных {mf if mf is not None else '—'}")
+            lines.append(f"Основная: семейных {mf if mf is not None else '—'} (дары, сдача, товары, ателье)")
             a = alt_reqs.get(key)
             if a:
-                lines.append(f"Альт: семейных {a['family_contracts']}, личных {a['tuning_contracts']}")
+                lines.append(
+                    f"Альт: семейных {a['family_contracts']}, личных {a['tuning_contracts']} "
+                    "(тюнинг, курьер)"
+                )
+                if int(a.get("require_surname_change") or 0):
+                    lines.append("Альт: нужна смена фамилии")
         embed.add_field(name=f"{i + 1}. {r['name']}", value="\n".join(lines), inline=False)
     if not ranks:
         embed.description = "Лестница рангов пуста — настрой на сайте (Ранги)."
@@ -207,6 +220,7 @@ async def promo_credit_snapshot(guild_id: str, discord_id: str):
            LEFT JOIN contracts c ON c.id = pc.contract_id
            WHERE (pc.guild_id = ? OR pc.guild_id IS NULL OR pc.guild_id = '')
              AND pc.discord_id = ? AND COALESCE(pc.voided, 0) = 0
+             AND pc.contract_type IN ('дары-моря', 'металлургия-сдача', 'товары', 'ателье', 'тюнинг', 'курьер-еды')
            ORDER BY pc.credit_day DESC, pc.id DESC LIMIT 200""",
         (guild_id, discord_id),
     )

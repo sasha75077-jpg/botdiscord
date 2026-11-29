@@ -7,6 +7,12 @@ const promos = new Hono<{ Bindings: Env }>()
 
 const RANK: Record<string, number> = { user: 1, recruiter: 2, admin: 3, owner: 4 }
 
+// Семейные: дары моря, металлургия-сдача, товары, ателье. Личные: тюнинг, курьер еды.
+// Активация, агитации и добыча в повышение не идут.
+const PROMO_CREDIT_TYPES = new Set([
+  'дары-моря', 'металлургия-сдача', 'товары', 'ателье', 'тюнинг', 'курьер-еды',
+])
+
 function roleOf(caller: Caller | null): string {
   if (!caller) return ''
   if (caller.user_type === 'owner' || caller.role === 'owner') return 'owner'
@@ -119,6 +125,8 @@ async function credits(env: Env, guildId: string, discordId: string) {
      FROM promotion_credits pc
      LEFT JOIN contracts c ON c.guild_id = pc.guild_id AND c.id = pc.contract_id
      WHERE pc.guild_id = ? AND pc.discord_id = ? AND COALESCE(pc.voided, 0) = 0
+       AND pc.contract_type IN ('дары-моря', 'металлургия-сдача', 'товары', 'ателье', 'тюнинг', 'курьер-еды')
+       AND c.status = 'approved' AND c.deleted_at IS NULL
      ORDER BY pc.credit_day DESC, pc.id DESC`
   ).bind(guildId, discordId).all()).results as any[]
   return rows.map((r) => ({
@@ -146,7 +154,10 @@ async function decorate(env: Env, row: any, withNav = false) {
   let snapshot: any[] = []
   try {
     const parsed = JSON.parse(row.contracts_json || '[]')
-    if (Array.isArray(parsed)) snapshot = parsed
+    if (Array.isArray(parsed)) {
+      snapshot = parsed.filter((x: any) =>
+        PROMO_CREDIT_TYPES.has(String(x?.type || x?.contract_type || '')))
+    }
   } catch { /* ignore */ }
   const base: any = {
     ...row,

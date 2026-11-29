@@ -40,7 +40,8 @@ export default function LeaderboardPage() {
         <Trophy size={28} /> Таблица семьи
       </h1>
       <p className="text-gray-600 dark:text-gray-400">
-        Выполненные контракты и прогресс каждого до следующего ранга.
+        Прогресс до следующего ранга: основная система — только семейные контракты, альтернативная —
+        семейных поменьше плюс личные (тюнинг и курьер еды).
       </p>
 
       <div className="relative max-w-md">
@@ -90,12 +91,16 @@ export default function LeaderboardPage() {
                   {m.next_rank ? ` → ${m.next_rank}` : ' • макс'}
                 </p>
               </div>
-              <div className="hidden md:block w-40 flex-shrink-0">
-                <p className="text-xs text-gray-500 mb-1">Семейные</p>
+              <div className="hidden lg:block w-36 flex-shrink-0">
+                <p className="text-xs text-gray-500 mb-1">Семейные (осн.)</p>
                 <Bar done={m.family_done} need={m.family_need} />
               </div>
-              <div className="hidden md:block w-40 flex-shrink-0">
-                <p className="text-xs text-gray-500 mb-1">Личные</p>
+              <div className="hidden lg:block w-36 flex-shrink-0">
+                <p className="text-xs text-gray-500 mb-1">Семейные (альт)</p>
+                <Bar done={m.family_done} need={m.alt_family_need} />
+              </div>
+              <div className="hidden lg:block w-36 flex-shrink-0">
+                <p className="text-xs text-gray-500 mb-1">Личные (альт)</p>
                 <Bar done={m.personal_done} need={m.personal_need} />
               </div>
               <div className="text-center flex-shrink-0 w-16">

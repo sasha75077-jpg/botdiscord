@@ -256,7 +256,11 @@ function publicConfig() {
       type, label: label(type), scope: activationScope(type), cooldown_seconds: cooldownSeconds(type),
     })),
     cooldowns,
-    personal_types: CONTRACT_TYPES.filter((t) => activationScope(t) === 'personal'),
+    personal_types: CONTRACT_TYPES
+      .filter((t) => activationScope(t) === 'personal')
+      .map((t) => ({
+        type: t, label: label(t), scope: 'personal', cooldown_seconds: cooldownSeconds(t),
+      })),
   }
 }
 
@@ -327,6 +331,69 @@ activations.post('/:guildId/contract-activations/activate', async (c) => {
     ).bind(nowIso, nowIso, row.id).run()
   }
 
+  return c.json({ activation: row ? shape(row) : null, notified })
+})
+
+// POST .../submit-personal — игрок сдал личный контракт.
+// В юзер-панели нет шага «взять контракт»: нажатие «Сдал личный контракт»
+// сразу создаёт завершённую запись и запускает КД (тюнинг 2 ч, курьер еды 1 ч 30 мин).
+activations.post('/:guildId/contract-activations/submit-personal', async (c) => {
+  const guildId = c.req.param('guildId')!
+  const caller = await requireAuth(c, c.env, guildId)
+  if (!caller) return c.json({ error: 'Forbidden' }, 403)
+
+  const body = await c.req.json<any>().catch(() => ({}))
+  const contractType = String(body?.contract_type || '').trim()
+  if (activationScope(contractType) !== 'personal') {
+    return c.json({ error: 'Неизвестный тип личного контракта' }, 400)
+  }
+  const discordId = caller.isBot && body?.discord_id
+    ? String(body.discord_id)
+    : caller.discord_id
+  if (!discordId || !/^\d+$/.test(discordId)) {
+    return c.json({ error: 'Не удалось определить пользователя контракта' }, 400)
+  }
+
+  const existing = await c.env.DB.prepare(
+    `SELECT * FROM contract_activations
+      WHERE guild_id = ? AND contract_type = ? AND status = 'active' AND discord_id = ?
+      ORDER BY activated_at DESC LIMIT 1`
+  ).bind(guildId, contractType, discordId).first<Row>()
+
+  const nowIso = new Date().toISOString()
+  const until = cooldownUntil(contractType, nowIso)
+  let row: Row | null
+
+  if (existing) {
+    // Активировал личный контракт только его владелец — он же его и завершает.
+    if (existing.discord_id !== discordId) {
+      return c.json({ error: 'Личный контракт может завершить только активировавший его игрок' }, 403)
+    }
+    await c.env.DB.prepare(
+      `UPDATE contract_activations
+         SET status = 'completed', completed_at = ?, completed_by = ?, cooldown_until = ?,
+             notified_done = 0, updated_at = ?
+       WHERE id = ?`
+    ).bind(nowIso, discordId, until, nowIso, existing.id).run()
+    row = await readRow(c.env, guildId, existing.id)
+  } else {
+    const result = await c.env.DB.prepare(
+      `INSERT INTO contract_activations
+         (guild_id, contract_type, scope, discord_id, status, activated_at, activated_by,
+          completed_at, completed_by, cooldown_until, notified_done, created_at, updated_at)
+       VALUES (?, ?, 'personal', ?, 'completed', ?, ?, ?, ?, ?, 0, ?, ?)`
+    ).bind(guildId, contractType, discordId, nowIso, discordId, nowIso, discordId, until, nowIso, nowIso).run()
+    row = await readRow(c.env, guildId, Number(result.meta?.last_row_id || 0))
+  }
+
+  await writeActionLog(c.env, guildId, {
+    action: 'contract_completed',
+    entity_type: 'contract_activation',
+    entity_id: row?.id ?? 0,
+    actor_discord_id: discordId,
+    details: { contract_type: contractType, scope: 'personal', cooldown_until: until, via: 'site' },
+  })
+  const notified = await notifyCompleted(c.env, guildId, row)
   return c.json({ activation: row ? shape(row) : null, notified })
 })
 

@@ -184,9 +184,10 @@ export default function PromotionDetailPage() {
         )}
       </div>
 
+      {!isStaff && (
       <div className="card">
         <h2 className="text-xl font-bold mb-3 flex items-center gap-2">
-          <FileText size={20} /> Контракты, засчитанные в повышение
+          <FileText size={20} /> Мои контракты, засчитанные в повышение
         </h2>
         {credits.length === 0 ? (
           <p className="text-gray-500">Список контрактов пуст.</p>
@@ -221,6 +222,7 @@ export default function PromotionDetailPage() {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

@@ -90,8 +90,9 @@ export default function RanksPage() {
         <TrendingUp size={28} /> Ранги и повышения
       </h1>
       <p className="text-gray-600 dark:text-gray-400">
-        Привязка рангов к Discord-ролям. В повышение идут: дары моря, товары, ателье, металлургия-сдача
-        (семейные) + тюнинг и курьер еды (личные). Активация и добыча не засчитываются.
+        Основная система повышения — только семейные контракты: дары моря, металлургия-сдача, товары,
+        ателье. Альтернативная — семейных поменьше плюс личные (тюнинг и курьер еды). Активация,
+        агитации и добыча не засчитываются.
       </p>
 
       {msg && (
@@ -149,33 +150,53 @@ export default function RanksPage() {
 
       <div className="card">
         <h2 className="text-xl font-bold mb-1">Что нужно для следующего ранга</h2>
-        <p className="text-sm text-gray-500 mb-3">Семейные контракты (и личные для альтернативной ветки).</p>
-        <div className="space-y-2">
+        <p className="text-sm text-gray-500 mb-3">
+          Основная — только семейные. Альтернативная — семейных поменьше и личные контракты.
+        </p>
+        <div className="space-y-3">
           {ranks.slice(0, -1).map((r: any, i: number) => {
             const next = ranks[i + 1];
             return (
-              <div key={r.id} className="flex flex-wrap items-center gap-3 p-3 bg-gray-50 dark:bg-dark-700 rounded-lg text-sm">
-                <p className="font-semibold flex-1 min-w-[140px]">{r.name} → {next.name}</p>
-                <label className="flex items-center gap-2">
-                  Семейные
-                  <input
-                    type="number" min="0"
-                    value={getReq('main', r.id, next.id, 'family_contracts')}
-                    disabled={!canEdit}
-                    onChange={(e) => setReq('main', r.id, next.id, 'family_contracts', Number(e.target.value) || 0)}
-                    className="input w-24"
-                  />
-                </label>
-                <label className="flex items-center gap-2">
-                  Личные (alt)
-                  <input
-                    type="number" min="0"
-                    value={getReq('alt', r.id, next.id, 'tuning_contracts')}
-                    disabled={!canEdit}
-                    onChange={(e) => setReq('alt', r.id, next.id, 'tuning_contracts', Number(e.target.value) || 0)}
-                    className="input w-24"
-                  />
-                </label>
+              <div key={r.id} className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg space-y-3">
+                <p className="font-semibold">{r.name} → {next.name}</p>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <p className="text-sm font-medium text-green-700 dark:text-green-300">Основная система</p>
+                    <label className="flex items-center justify-between gap-2 text-sm">
+                      <span>Семейные: дары моря, сдача, товары, ателье</span>
+                      <input
+                        type="number" min="0"
+                        value={getReq('main', r.id, next.id, 'family_contracts')}
+                        disabled={!canEdit}
+                        onChange={(e) => setReq('main', r.id, next.id, 'family_contracts', Number(e.target.value) || 0)}
+                        className="input w-20"
+                      />
+                    </label>
+                  </div>
+                  <div className="space-y-2">
+                    <p className="text-sm font-medium text-blue-700 dark:text-blue-300">Альтернативная система</p>
+                    <label className="flex items-center justify-between gap-2 text-sm">
+                      <span>Семейные (меньше)</span>
+                      <input
+                        type="number" min="0"
+                        value={getReq('alt', r.id, next.id, 'family_contracts')}
+                        disabled={!canEdit}
+                        onChange={(e) => setReq('alt', r.id, next.id, 'family_contracts', Number(e.target.value) || 0)}
+                        className="input w-20"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-sm">
+                      <span>Личные: тюнинг, курьер еды</span>
+                      <input
+                        type="number" min="0"
+                        value={getReq('alt', r.id, next.id, 'tuning_contracts')}
+                        disabled={!canEdit}
+                        onChange={(e) => setReq('alt', r.id, next.id, 'tuning_contracts', Number(e.target.value) || 0)}
+                        className="input w-20"
+                      />
+                    </label>
+                  </div>
+                </div>
               </div>
             );
           })}

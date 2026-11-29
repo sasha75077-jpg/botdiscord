@@ -149,16 +149,30 @@ export default function ProfilePage() {
                 <p className="font-semibold">
                   {data?.my_rank} → {progress.next_rank}
                 </p>
-                <div className="mt-3">
-                  <p className="text-sm font-medium">Семейные контракты (дары, товары, ателье, сдача)</p>
-                  <Bar done={progress.family_done} need={progress.family_need} />
-                </div>
-                <div className="mt-3">
-                  <p className="text-sm font-medium">Личные (тюнинг, курьер)</p>
-                  <Bar done={progress.personal_done} need={progress.personal_need} />
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <p className="text-sm font-medium text-green-700 dark:text-green-300">
+                      Основная система — только семейные (дары моря, сдача, товары, ателье)
+                    </p>
+                    <Bar done={progress.family_done} need={progress.family_need} />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-blue-700 dark:text-blue-300">
+                      Альтернативная система — семейные поменьше + личные (тюнинг, курьер еды)
+                    </p>
+                    <p className="text-xs text-gray-500 mt-1">Семейные</p>
+                    <Bar done={progress.family_done} need={progress.alt_family_need} />
+                    <p className="text-xs text-gray-500 mt-1">Личные</p>
+                    <Bar done={progress.personal_done} need={progress.personal_need} />
+                    {progress.surname_required && (
+                      <p className="text-xs text-gray-500 mt-1">
+                        Смена фамилии: {progress.surname_changed ? 'выполнена' : 'требуется'}
+                      </p>
+                    )}
+                  </div>
                 </div>
                 <p className="text-xs text-gray-500 mt-3">
-                  Активация и добыча в повышение не засчитываются.
+                  Активация, агитации и добыча в повышение не засчитываются.
                 </p>
               </div>
             )}

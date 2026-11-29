@@ -743,8 +743,8 @@ guilds.get('/:guildId/leaderboard', async (c) => {
       }
     }
     let next: typeof rankRows[0] | null = null
-    let need: { family: number | null; personal: number | null; surname: boolean } = {
-      family: null, personal: null, surname: false,
+    let need: { family: number | null; altFamily: number | null; personal: number | null; surname: boolean } = {
+      family: null, altFamily: null, personal: null, surname: false,
     }
     if (best) {
       const idx = sorted.findIndex((r) => r.id === best!.id)
@@ -754,6 +754,7 @@ guilds.get('/:guildId/leaderboard', async (c) => {
         const alt = altMap[`${best.id}->${nx.id}`]
         need = {
           family: mainMap[`${best.id}->${nx.id}`] ?? null,
+          altFamily: alt?.family_contracts ?? null,
           personal: alt?.tuning_contracts ?? null,
           surname: !!Number(alt?.require_surname_change || 0),
         }
@@ -770,6 +771,7 @@ guilds.get('/:guildId/leaderboard', async (c) => {
       next_rank: next?.name || null,
       family_done: famMap[m.user.id] || 0,
       family_need: need.family,
+      alt_family_need: need.altFamily,
       personal_done: perMap[m.user.id] || 0,
       personal_need: need.personal,
       surname_required: need.surname,
