@@ -4,22 +4,19 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/authStore';
 import ApplicationForm from '@/components/ApplicationForm';
 import { applicationsApi, authApi, asArray } from '@/lib/api';
-import { Users, Server, Hash } from 'lucide-react';
+import { Users, Server } from 'lucide-react';
 import { href } from '@/lib/nav';
 
 interface AvailableGuild {
   id: string;
   name: string;
   icon_url: string | null;
-  channels: Array<{ id: string; name: string }>;
-  family_channel_ids: string[];
 }
 
 export default function NewApplicationPage({ embedded = false }: { embedded?: boolean }) {
   const { user, login } = useAuthStore();
   const { guildId: paramGuildId } = useParams<{ guildId: string }>();
   const [selectedGuildId, setSelectedGuildId] = useState(paramGuildId ?? user?.guild_id ?? '');
-  const [selectedChannelId, setSelectedChannelId] = useState('');
   const [switching, setSwitching] = useState(false);
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -39,13 +36,6 @@ export default function NewApplicationPage({ embedded = false }: { embedded?: bo
   }, [guilds, selectedGuildId]);
 
   const guild = guilds.find((g) => g.id === selectedGuildId) || null;
-
-  useEffect(() => {
-    if (!guild) return;
-    const preferred = guild.family_channel_ids.find((id) => guild.channels.some((c) => c.id === id));
-    const next = preferred || guild.channels[0]?.id || '';
-    if (next !== selectedChannelId) setSelectedChannelId(next);
-  }, [guild, selectedChannelId]);
 
   const chooseGuild = async (g: AvailableGuild) => {
     setSelectedGuildId(g.id);
@@ -129,27 +119,6 @@ export default function NewApplicationPage({ embedded = false }: { embedded?: bo
               </div>
             </div>
 
-            {guild && guild.channels.length > 0 && (
-              <div>
-                <p className="font-semibold flex items-center gap-2 mb-2">
-                  <Hash size={18} /> Канал для заявки
-                </p>
-                <select
-                  value={selectedChannelId}
-                  onChange={(e) => setSelectedChannelId(e.target.value)}
-                  className="input max-w-md"
-                >
-                  {guild.channels.map((ch) => (
-                    <option key={ch.id} value={ch.id}>
-                      #{ch.name}{guild.family_channel_ids.includes(ch.id) ? ' — панель семьи' : ''}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-xs text-gray-500 mt-2">
-                  Если панель вступления уже стоит в канале, он выбран автоматически.
-                </p>
-              </div>
-            )}
           </div>
 
           {switching ? (
@@ -158,7 +127,6 @@ export default function NewApplicationPage({ embedded = false }: { embedded?: bo
             <div className="card">
               <ApplicationForm
                 guildId={selectedGuildId}
-                channelId={selectedChannelId || undefined}
                 onSuccess={() => {
                   if (embedded) return;
                   const back = paramGuildId ? `/guilds/${paramGuildId}/applications` : '/applications';

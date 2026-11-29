@@ -1129,7 +1129,7 @@ class ApplicationsCog(commands.Cog):
                 print(f"[ApplicationsCog] mirror failed silently for site #{sid}")
                 return
             if local and st == "PENDING":
-                await self._post_panel_for_mirror(guild, local, app.get("target_channel_id"))
+                await self._post_panel_for_mirror(guild, local)
             return
         if not local.get("site_id") and sid:
             await execute("UPDATE applications SET site_id=? WHERE id=?", (sid, local["id"]))
@@ -1152,18 +1152,11 @@ class ApplicationsCog(commands.Cog):
                 await self._apply_site_decision(guild, local, st == "ACCEPTED",
                                                 app.get("decided_by"), app.get("admin_notes"))
 
-    async def _post_panel_for_mirror(self, guild: discord.Guild, local: dict, channel_id=None):
+    async def _post_panel_for_mirror(self, guild: discord.Guild, local: dict):
         app_id = local["id"]
-        ch = None
-        if channel_id:
-            try:
-                candidate = guild.get_channel(int(channel_id)) or await self.bot.fetch_channel(int(channel_id))
-                if getattr(candidate, "guild", None) == guild:
-                    ch = candidate
-            except Exception:
-                ch = None
-        if ch is None:
-            ch = await get_log_channel(guild)
+        # Канал, выбранный в форме на сайте, - это канал с кнопкой вступления,
+        # а не канал для проверки. Все заявки идут в лог-канал сервера.
+        ch = await get_log_channel(guild)
         if ch is None:
             return
         try:
@@ -1182,13 +1175,8 @@ class ApplicationsCog(commands.Cog):
         try:
             panel_msg = await ch.send(content=pings, embed=embed, view=ApplicationView(self, app_id))
         except Exception as e:
-            # Выбранный каналом может оказаться недоступен боту — не теряем заявку.
-            print(f"[ApplicationsCog] target channel {getattr(ch, 'id', '?')} unavailable: {e}")
-            fallback = await get_log_channel(guild)
-            if fallback is None or fallback.id == getattr(ch, "id", None):
-                return
-            ch = fallback
-            panel_msg = await ch.send(content=pings, embed=embed, view=ApplicationView(self, app_id))
+            print(f"[ApplicationsCog] applications log channel {getattr(ch, 'id', '?')} unavailable: {e}")
+            return
         thread = await panel_msg.create_thread(
             name=f"Заявка {app_id[:8]}", auto_archive_duration=1440,
             reason=f"Чат по заявке {app_id} (с сайта)",
