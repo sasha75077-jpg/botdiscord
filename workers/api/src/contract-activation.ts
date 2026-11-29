@@ -6,6 +6,7 @@ export const PERSONAL_CONTRACT_TYPES = new Set(['тюнинг', 'курьер-е
 // Не являются контрактами, которые можно «активировать» в планшете.
 export const NON_ACTIVATABLE_TYPES = new Set([
   'активация',
+  'металлургия-добыча',
   'агитации-wn',
   'агитации-маркетплейс',
 ])
