@@ -534,16 +534,17 @@ class ContractSubmit(commands.Cog):
             added += 1
         if added:
             await message.reply(
-                f"✅ Добавлено скриншотов: {len(session['attachments'])}/{session['limit']}.")
+                f"✅ Добавлено скриншотов: {len(session['attachments'])}/{session['limit']}.\n"
+                "Теперь нажми «✅ Готово, отправить» в сообщении выше.")
 
     async def finish_session(self, interaction: discord.Interaction, send: bool,
                              dm_message_id: int | None = None):
-        current = self.sessions.get(interaction.user.id)
-        if current and dm_message_id is not None and current.get("dm_message_id") != dm_message_id:
+        session = self.sessions.get(interaction.user.id)
+        if session and dm_message_id is not None and session.get("dm_message_id") != dm_message_id:
             return await interaction.response.send_message(
                 "❌ Эта отправка уже закрыта. Запусти `/контракт` заново.", ephemeral=True)
-        session = self.sessions.pop(interaction.user.id, None)
         if not session or time.time() - session["created"] > SESSION_TTL:
+            self.sessions.pop(interaction.user.id, None)
             try:
                 await interaction.response.edit_message(
                     content="⏰ Время вышло. Запусти `/контракт` заново.", embed=None, view=None)
@@ -551,12 +552,17 @@ class ContractSubmit(commands.Cog):
                 pass
             return
         if not send:
+            self.sessions.pop(interaction.user.id, None)
             return await interaction.response.edit_message(
                 content="Отменено.", embed=None, view=None)
         if session["limit"] > 0 and not session["attachments"]:
+            # Сессию НЕ удаляем: пользователь может прислать скриншот позже
+            # и нажать «Готово» ещё раз.
             return await interaction.response.send_message(
-                "❌ Пришли хотя бы один скриншот.", ephemeral=True)
+                "❌ Сначала пришли сюда хотя бы один скриншот, потом снова нажми «✅ Готово, отправить».",
+                ephemeral=True)
 
+        self.sessions.pop(interaction.user.id, None)
         await interaction.response.defer()
         guild = self.bot.get_guild(session["guild_id"])
         if guild is None:
