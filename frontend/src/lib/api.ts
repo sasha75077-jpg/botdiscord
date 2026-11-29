@@ -4,6 +4,10 @@ import { useAuthStore } from '@/store/authStore';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
+// Онлайн пишется в локальный API (bot.db), когда он поднят через туннель.
+// Пока адрес не задан — используем обычный Worker API как раньше.
+const PRESENCE_API_URL = (import.meta.env.VITE_PRESENCE_API_URL || '').replace(/\/$/, '') || API_BASE_URL;
+
 // Безопасный массив для рендера списков: API иногда отдает не-массив
 export const asArray = (v: any): any[] => (Array.isArray(v) ? v : []);
 
@@ -149,9 +153,9 @@ export const authApi = {
 
 // Активные сессии панели (heartbeat раз в 45 сек)
 export const presenceApi = {
-  ping: (guildId: string) => api.post(`/guilds/${guildId}/presence/ping`, {}),
+  ping: (guildId: string) => api.post(`${PRESENCE_API_URL}/guilds/${guildId}/presence/ping`, {}),
   list: (guildId: string, limit = 200) =>
-    api.get(`/guilds/${guildId}/presence`, { params: { limit } }),
+    api.get(`${PRESENCE_API_URL}/guilds/${guildId}/presence`, { params: { limit } }),
 };
 
 // Guilds API

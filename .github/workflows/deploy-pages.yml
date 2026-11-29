@@ -30,6 +30,7 @@ jobs:
         working-directory: frontend
         env:
           VITE_API_URL: https://melancholia-api.sasha75077.workers.dev
+          VITE_PRESENCE_API_URL: ${{ vars.VITE_PRESENCE_API_URL }}
           VITE_BASE_PATH: /botdiscord/
       - name: Remove Pages-specific files
         run: rm -f dist/_redirects dist/_headers
