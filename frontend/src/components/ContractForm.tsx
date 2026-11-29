@@ -74,6 +74,49 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
   }
   const fmt = (n: number) => n.toLocaleString('ru-RU');
 
+  // Та же формула, что в worker API и в Discord-боте: цены берём из панели.
+  const calcPayout = (fields: Record<string, any>): number => {
+    const p = (key: string) => Number(priceMap[key] || 0);
+    const num = (v: any) => Number(v) || 0;
+    switch (contractType) {
+      case 'активация':
+        return num(fields.price);
+      case 'ателье':
+        return num(fields.totalUniforms) * p('atelier.uniform');
+      case 'металлургия-сдача': {
+        const key: string | undefined = {
+          'Железная руда': 'ore.delivery.iron', 'Серебряная руда': 'ore.delivery.silver',
+          'Медная руда': 'ore.delivery.copper', 'Оловянная руда': 'ore.delivery.tin',
+          'Золотая руда': 'ore.delivery.gold',
+        }[String(fields.oreType || '')];
+        return key ? p(key) : 0;
+      }
+      case 'металлургия-добыча':
+        return num(fields.iron) * p('ore_unit:iron')
+          + num(fields.silver) * p('ore_unit:silver')
+          + num(fields.copper) * p('ore_unit:copper')
+          + num(fields.tin) * p('ore_unit:tin')
+          + num(fields.gold) * p('ore_unit:gold');
+      case 'товары':
+        return (String(fields.delivery || '').toUpperCase() === 'YES' ? p('goods.delivery') : 0)
+          + (String(fields.loading || '').toUpperCase() === 'YES' ? p('goods.loading') : 0);
+      case 'агитации-маркетплейс':
+        return Array.isArray(fields.links) ? fields.links.length * p('agit:marketplace_link') : 0;
+      case 'агитации-wn': {
+        const raw = String(fields.wnCategory || '').toLowerCase();
+        const key = raw.includes('зелен') ? 'agit:wn_green'
+          : (raw.includes('уведомл') || raw.includes('обзвон')) ? 'agit:wn_notice' : '';
+        return key ? num(fields.wn_screenshots_count) * p(key) : 0;
+      }
+      case 'тюнинг':
+        return p('tuning:with_screenshot');
+      case 'курьер-еды':
+        return p('courier:delivery');
+      default:
+        return 0;
+    }
+  };
+
   const payoutHint = (): string | null => {
     switch (contractType) {
       case 'активация': {
@@ -201,6 +244,8 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
           return 'Погрузка и доставка — по одному скриншоту';
         }
         if (n > limit) return `Максимум ${limit} скриншота`;
+        fields.delivery = hasDelivery ? 'YES' : '';
+        fields.loading = hasLoading ? 'YES' : '';
         break;
       }
       case 'ателье': {
@@ -225,6 +270,7 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
       case 'агитации-wn': {
         if (!wnCategory) return 'Выберите категорию';
         fields.wnCategory = wnCategory;
+        fields.wn_screenshots_count = n;
         if (restrictedToAgitation) {
           priceNum = Number(price);
           if (!priceNum || priceNum <= 0) return 'Укажите сумму за контракт';
@@ -244,6 +290,10 @@ export default function ContractForm({ guildId, onSuccess, restrictedToAgitation
       default:
         return 'Неизвестный тип контракта';
     }
+    // В D1 храним посчитанную выплату, а не 0 — тогда сайт и Discord
+    // показывают одну и ту же сумму даже в списке контрактов.
+    const computed = calcPayout(fields);
+    if (computed > 0) priceNum = computed;
     return { fields, price: priceNum };
   };
 

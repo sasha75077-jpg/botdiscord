@@ -330,7 +330,7 @@ contracts.post('/:guildId/contracts/sync', async (c) => {
     ts: string; discord_id: string; contract_type: string;
     price?: number; nickname?: string; discord_username?: string; status?: string;
     static?: string; claimed_by?: string | null; claimed_at?: string | null;
-    attachments?: string[] | string;
+    attachments?: string[] | string; details?: Record<string, any> | null;
   }>()
 
   if (!body.ts || !body.discord_id || !body.contract_type) {
@@ -346,6 +346,12 @@ contracts.post('/:guildId/contracts/sync', async (c) => {
     : typeof body.attachments === 'string'
       ? body.attachments.split(/[\n,]/).map((u) => u.trim()).filter(Boolean)
       : []
+  // Discord шлёт нормализованные поля для расчёта выплаты; сохраняем их
+  // вместе с постоянными CDN-ссылками, чтобы сайт и бот считали одно и то же.
+  const incomingDetails = body.details && typeof body.details === 'object' ? body.details : null
+  const detailsJson = incomingDetails
+    ? JSON.stringify({ ...incomingDetails, attachments })
+    : attachments.length ? JSON.stringify({ attachments }) : null
 
   await c.env.DB.prepare(
     `INSERT INTO users (discord_id, guild_id, discord_username, static) VALUES (?, ?, ?, ?)
@@ -360,7 +366,8 @@ contracts.post('/:guildId/contracts/sync', async (c) => {
   ).bind(guildId, body.ts, body.discord_id, body.contract_type).first<{ id: number }>()
 
   if (existing) {
-    const hasAtt = attachments.length ? 1 : 0
+    const writeDetails = detailsJson ? 1 : 0
+    const writeShot = attachments.length ? 1 : 0
     await c.env.DB.prepare(
       `UPDATE contracts SET price = ?, nickname = ?, status = ?,
         details = CASE WHEN ? = 1 THEN ? ELSE details END,
@@ -368,8 +375,8 @@ contracts.post('/:guildId/contracts/sync', async (c) => {
         claimed_by = COALESCE(?, claimed_by), claimed_at = COALESCE(?, claimed_at),
         updated_at = CURRENT_TIMESTAMP WHERE id = ?`
     ).bind(body.price ?? 0, nick, status,
-      hasAtt, JSON.stringify({ attachments }),
-      hasAtt, attachments[0] || null,
+      writeDetails, detailsJson,
+      writeShot, attachments[0] || null,
       body.claimed_by || null, body.claimed_at || null, existing.id).run()
     return c.json({ id: existing.id, updated: true })
   }
@@ -378,7 +385,7 @@ contracts.post('/:guildId/contracts/sync', async (c) => {
     'INSERT INTO contracts (guild_id, discord_id, discord_username, contract_type, nickname, price, status, created_at, claimed_by, claimed_at, details, screenshot_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).bind(guildId, body.discord_id, body.discord_username || null, body.contract_type, nick, body.price ?? 0, status, body.ts,
     body.claimed_by || null, body.claimed_at || null,
-    attachments.length ? JSON.stringify({ attachments }) : null,
+    detailsJson,
     attachments[0] || null).run()
   return c.json({ id: res.meta.last_row_id, created: true })
 })

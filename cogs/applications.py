@@ -1288,6 +1288,13 @@ class ApplicationsCog(commands.Cog):
     async def on_message(self, message: discord.Message):
         if self.bot.user and message.author.id == self.bot.user.id:
             return
+        # Скриншоты для мастера /контракт не должны попадать в чат заявки.
+        try:
+            from cogs.contract_submit import has_active_session
+            if has_active_session(self.bot, message.author.id):
+                return
+        except Exception:
+            pass
 
         if message.guild is None and isinstance(message.channel, discord.DMChannel):
             row = await fetch_one(

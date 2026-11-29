@@ -3,6 +3,7 @@ import type { Env } from '../index'
 import { verifyToken } from './auth'
 import { requireAuth } from './_auth'
 import { LOG_CHANNEL_SETTING_KEYS } from './_log'
+import { contractBasePrice } from '../contract-value'
 
 const guilds = new Hono<{ Bindings: Env }>()
 
@@ -449,26 +450,7 @@ guilds.get('/:guildId/dashboard', async (c) => {
           byType[ct] = (byType[ct] || 0) + 1
           let det: any = {}
           try { det = JSON.parse(w.details || '{}') } catch { /* ignore */ }
-          const num = (v: any) => Number(v) || 0
-          let base = 0
-          if (ct === 'активация') base = num(w.price)
-          else if (ct === 'ателье') base = num(det.totalUniforms) * (pmap['atelier.uniform'] || 0)
-          else if (ct === 'металлургия-сдача') {
-            const oreMap: Record<string, string> = {
-              'Железная руда': 'ore.delivery.iron', 'Серебряная руда': 'ore.delivery.silver',
-              'Медная руда': 'ore.delivery.copper', 'Оловянная руда': 'ore.delivery.tin',
-              'Золотая руда': 'ore.delivery.gold',
-            }
-            base = pmap[oreMap[det.oreType] || ''] || 0
-          } else if (ct === 'металлургия-добыча') {
-            base = num(det.iron) * (pmap['ore_unit:iron'] || 0)
-              + num(det.silver) * (pmap['ore_unit:silver'] || 0)
-              + num(det.copper) * (pmap['ore_unit:copper'] || 0)
-              + num(det.tin) * (pmap['ore_unit:tin'] || 0)
-              + num(det.gold) * (pmap['ore_unit:gold'] || 0)
-          } else if (ct === 'агитации-маркетплейс') base = (det.links || []).length * (pmap['agit:marketplace_link'] || 0)
-          else if (ct === 'тюнинг') base = pmap['tuning:with_screenshot'] || 0
-          else if (ct === 'курьер-еды') base = pmap['courier:delivery'] || 0
+          const base = contractBasePrice(ct, w.price, det, pmap)
           weekContracts += base
           if (ct === 'товары' || ct === 'металлургия-сдача') weekRank += rankSort * 1000
           if (ct === 'тюнинг' || ct === 'курьер-еды') weekTuning += rankSort * 100

@@ -5,6 +5,7 @@ import { enrichMany } from './_discord'
 import {
   canManageBonuses, writeActionLog, postLogEmbed, actorLabel, clip,
 } from './_log'
+import { contractBasePrice } from '../contract-value'
 
 const bonus = new Hono<{ Bindings: Env }>()
 
@@ -131,28 +132,7 @@ async function calcBonus(
     try {
       det = JSON.parse(c.details || '{}')
     } catch { /* ignore */ }
-    const num = (v: any) => Number(v) || 0
-    let base = 0
-    if (ct === 'активация') base = num(c.price)
-    else if (ct === 'ателье') base = num(det.totalUniforms) * (pmap['atelier.uniform'] || 0)
-    else if (ct === 'металлургия-сдача') {
-      const oreMap: Record<string, string> = {
-        'Железная руда': 'ore.delivery.iron', 'Серебряная руда': 'ore.delivery.silver',
-        'Медная руда': 'ore.delivery.copper', 'Оловянная руда': 'ore.delivery.tin',
-        'Золотая руда': 'ore.delivery.gold',
-      }
-      base = pmap[oreMap[det.oreType] || ''] || 0
-    } else if (ct === 'металлургия-добыча') {
-      base = num(det.iron) * (pmap['ore_unit:iron'] || 0)
-        + num(det.silver) * (pmap['ore_unit:silver'] || 0)
-        + num(det.copper) * (pmap['ore_unit:copper'] || 0)
-        + num(det.tin) * (pmap['ore_unit:tin'] || 0)
-        + num(det.gold) * (pmap['ore_unit:gold'] || 0)
-    } else if (ct === 'товары') base = 0
-    else if (ct === 'агитации-маркетплейс') base = (det.links || []).length * (pmap['agit:marketplace_link'] || 0)
-    else if (ct === 'агитации-wn') base = 0
-    else if (ct === 'тюнинг') base = pmap['tuning:with_screenshot'] || 0
-    else if (ct === 'курьер-еды') base = pmap['courier:delivery'] || 0
+    const base = contractBasePrice(ct, c.price, det, pmap)
     contracts += base
     byType[ct] = (byType[ct] || 0) + 1
     if (ct === 'товары' || ct === 'металлургия-сдача') rank += rankSort * 1000
