@@ -198,7 +198,18 @@ async function checkApplicant(env: Env, guildId: string, discordId: string): Pro
   const member = await env.DB.prepare(
     'SELECT 1 FROM users WHERE discord_id = ? AND guild_id = ? UNION SELECT 1 FROM permissions WHERE discord_id = ? AND guild_id = ? LIMIT 1'
   ).bind(discordId, guildId, discordId, guildId).first()
-  if (!member) return 'Подавать заявку могут только участники сервера'
+  let memberOk = !!member
+  if (!memberOk && env.DISCORD_BOT_TOKEN) {
+    // Локальная таблица может отставать — сверяемся с живым составом Discord.
+    try {
+      const mr = await fetch(
+        `${env.DISCORD_API_ENDPOINT}/guilds/${guildId}/members/${discordId}`,
+        { headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` } }
+      )
+      memberOk = mr.ok
+    } catch { /* ignore */ }
+  }
+  if (!memberOk) return 'Подавать заявку могут только участники сервера'
 
   const famRow = await env.DB.prepare(
     "SELECT setting_value FROM guild_settings WHERE guild_id = ? AND setting_key = 'family_member_role_ids'"
