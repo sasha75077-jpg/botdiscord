@@ -7,6 +7,14 @@ import { contractBasePrice } from '../contract-value'
 
 const guilds = new Hono<{ Bindings: Env }>()
 
+// Сентеннельные значения (>1 млн) означают «ранг только от администратора»,
+// а не реальное число контрактов. В прогрессе такие требования скрываем.
+function reqOrNull(value: unknown): number | null {
+  const n = Number(value || 0)
+  if (!Number.isFinite(n) || n > 1_000_000) return null
+  return n
+}
+
 // Активная неделя премий по МСК. До понедельника 07:00 МСК неделя ещё
 // открыта, поэтому в понедельник early morning считаем прошлую неделю.
 function activeBonusWeek(): { week_start: string; week_end: string; deadline_ms: number; locked: boolean } {
@@ -547,18 +555,22 @@ guilds.get('/:guildId/dashboard', async (c) => {
         const fam = u ? { c: Number(u.family_total || 0) } : (famCount || { c: 0 })
         const per = u ? { c: Number(u.tuning_total || 0) } : (perCount || { c: 0 })
         const reqMain = await c.env.DB.prepare(
-          'SELECT family_contracts FROM rank_requirements_main WHERE rank_from = ? AND rank_to = ?'
-        ).bind(myRankId, next.id).first<{ family_contracts: number }>()
+          'SELECT family_contracts, admin_only FROM rank_requirements_main WHERE rank_from = ? AND rank_to = ?'
+        ).bind(myRankId, next.id).first<{ family_contracts: number; admin_only: number }>()
         const reqAlt = await c.env.DB.prepare(
-          'SELECT family_contracts, tuning_contracts, require_surname_change FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
-        ).bind(myRankId, next.id).first<{ family_contracts: number; tuning_contracts: number; require_surname_change: number }>()
+          'SELECT family_contracts, tuning_contracts, require_surname_change, admin_only FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
+        ).bind(myRankId, next.id).first<{ family_contracts: number; tuning_contracts: number; require_surname_change: number; admin_only: number }>()
+        const adminOnly = !!Number(reqMain?.admin_only || 0) || !!Number(reqAlt?.admin_only || 0) ||
+          [reqMain?.family_contracts, reqAlt?.family_contracts, reqAlt?.tuning_contracts]
+            .some((v) => Number(v || 0) > 1_000_000)
         progress = {
           next_rank: next.name,
+          admin_only: adminOnly,
           family_done: fam?.c || 0,
-          family_need: reqMain?.family_contracts ?? null,
+          family_need: reqOrNull(reqMain?.family_contracts),
           personal_done: per?.c || 0,
-          personal_need: reqAlt?.tuning_contracts ?? null,
-          alt_family_need: reqAlt?.family_contracts ?? null,
+          personal_need: reqOrNull(reqAlt?.tuning_contracts),
+          alt_family_need: reqOrNull(reqAlt?.family_contracts),
           surname_required: !!Number(reqAlt?.require_surname_change || 0),
           surname_changed: !!Number(u?.surname_changed || 0),
         }
@@ -699,14 +711,17 @@ guilds.get('/:guildId/leaderboard', async (c) => {
     'SELECT id, name, role_id, sort_order FROM ranks WHERE guild_id = ? ORDER BY sort_order ASC'
   ).bind(guildId).all()
   const rankRows = ranks.results as Array<{ id: number; name: string; role_id: string; sort_order: number }>
-  const reqMain = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts FROM rank_requirements_main').all()
-  const reqAlt = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change FROM rank_requirements_alt').all()
+  const reqMain = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts, admin_only FROM rank_requirements_main').all()
+  const reqAlt = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change, admin_only FROM rank_requirements_alt').all()
   const mainMap: Record<string, number> = {}
-  for (const r of reqMain.results as Array<{ rank_from: number; rank_to: number; family_contracts: number }>) {
-    mainMap[`${r.rank_from}->${r.rank_to}`] = r.family_contracts
+  const mainAdmin: Record<string, boolean> = {}
+  for (const r of reqMain.results as Array<{ rank_from: number; rank_to: number; family_contracts: number; admin_only: number }>) {
+    const key = `${r.rank_from}->${r.rank_to}`
+    mainMap[key] = r.family_contracts
+    mainAdmin[key] = !!Number(r.admin_only || 0)
   }
-  const altMap: Record<string, { family_contracts: number; tuning_contracts: number; require_surname_change: number }> = {}
-  for (const r of reqAlt.results as Array<{ rank_from: number; rank_to: number; family_contracts: number; tuning_contracts: number; require_surname_change: number }>) {
+  const altMap: Record<string, { family_contracts: number; tuning_contracts: number; require_surname_change: number; admin_only: number }> = {}
+  for (const r of reqAlt.results as Array<{ rank_from: number; rank_to: number; family_contracts: number; tuning_contracts: number; require_surname_change: number; admin_only: number }>) {
     altMap[`${r.rank_from}->${r.rank_to}`] = r
   }
 
@@ -743,8 +758,8 @@ guilds.get('/:guildId/leaderboard', async (c) => {
       }
     }
     let next: typeof rankRows[0] | null = null
-    let need: { family: number | null; altFamily: number | null; personal: number | null; surname: boolean } = {
-      family: null, altFamily: null, personal: null, surname: false,
+    let need: { family: number | null; altFamily: number | null; personal: number | null; surname: boolean; adminOnly: boolean } = {
+      family: null, altFamily: null, personal: null, surname: false, adminOnly: false,
     }
     if (best) {
       const idx = sorted.findIndex((r) => r.id === best!.id)
@@ -753,10 +768,14 @@ guilds.get('/:guildId/leaderboard', async (c) => {
         next = nx
         const alt = altMap[`${best.id}->${nx.id}`]
         need = {
-          family: mainMap[`${best.id}->${nx.id}`] ?? null,
-          altFamily: alt?.family_contracts ?? null,
-          personal: alt?.tuning_contracts ?? null,
+          family: reqOrNull(mainMap[`${best.id}->${nx.id}`]),
+          altFamily: reqOrNull(alt?.family_contracts),
+          personal: reqOrNull(alt?.tuning_contracts),
           surname: !!Number(alt?.require_surname_change || 0),
+          adminOnly: !!mainAdmin[`${best.id}->${nx.id}`] || !!Number(alt?.admin_only || 0) ||
+            [
+              mainMap[`${best.id}->${nx.id}`], alt?.family_contracts, alt?.tuning_contracts,
+            ].some((v) => Number(v || 0) > 1_000_000),
         }
       }
     }
@@ -769,6 +788,7 @@ guilds.get('/:guildId/leaderboard', async (c) => {
       rank: best?.name || null,
       rank_order: best?.sort_order || 0,
       next_rank: next?.name || null,
+      admin_only: need.adminOnly,
       family_done: famMap[m.user.id] || 0,
       family_need: need.family,
       alt_family_need: need.altFamily,

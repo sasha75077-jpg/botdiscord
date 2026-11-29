@@ -84,6 +84,23 @@ export default function RanksPage() {
   const getReq = (kind: 'main' | 'alt', from: number, to: number, field: string) =>
     (reqs[kind] || []).find((r: any) => r.rank_from === from && r.rank_to === to)?.[field] ?? '';
 
+  // «Только администратор» — ранг не начисляется за контракты, роль ставится в Discord.
+  const setAdminOnly = (from: number, to: number, value: boolean) => {
+    const update = (kind: 'main' | 'alt') => {
+      const list = [...(reqs[kind] || [])];
+      const i = list.findIndex((r: any) => r.rank_from === from && r.rank_to === to);
+      const base = i >= 0 ? list[i] : { rank_from: from, rank_to: to, family_contracts: 0, tuning_contracts: 0 };
+      const next = { ...base, admin_only: value ? 1 : 0 };
+      if (value) {
+        next.family_contracts = 0;
+        next.tuning_contracts = 0;
+      }
+      if (i >= 0) list[i] = next; else list.push(next);
+      return list;
+    };
+    setReqDraft({ ...reqs, main: update('main'), alt: update('alt') });
+  };
+
   return (
     <div className="space-y-6">
       <h1 className="text-3xl font-bold flex items-center gap-2">
@@ -158,7 +175,18 @@ export default function RanksPage() {
             const next = ranks[i + 1];
             return (
               <div key={r.id} className="p-3 bg-gray-50 dark:bg-dark-700 rounded-lg space-y-3">
-                <p className="font-semibold">{r.name} → {next.name}</p>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="font-semibold">{r.name} → {next.name}</p>
+                  <label className="flex items-center gap-2 text-sm text-blue-700 dark:text-blue-300">
+                    <input
+                      type="checkbox"
+                      checked={!!getReq('main', r.id, next.id, 'admin_only') || !!getReq('alt', r.id, next.id, 'admin_only')}
+                      disabled={!canEdit}
+                      onChange={(e) => setAdminOnly(r.id, next.id, e.target.checked)}
+                    />
+                    Только администратор (роль в Discord)
+                  </label>
+                </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
                     <p className="text-sm font-medium text-green-700 dark:text-green-300">Основная система</p>

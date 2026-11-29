@@ -787,17 +787,17 @@ async def pull_ranks(guild_id: str):
         await execute("DELETE FROM rank_requirements_main")
         for r in (req or {}).get("main", []) or []:
             await execute(
-                "INSERT INTO rank_requirements_main (rank_from, rank_to, family_contracts) VALUES (?, ?, ?)",
+                "INSERT INTO rank_requirements_main (rank_from, rank_to, family_contracts, admin_only) VALUES (?, ?, ?, ?)",
                 (_sq_int(r.get("rank_from")), _sq_int(r.get("rank_to")),
-                 _sq_int(r.get("family_contracts"))),
+                 _sq_int(r.get("family_contracts")), _sq_int(r.get("admin_only"))),
             )
         await execute("DELETE FROM rank_requirements_alt")
         for r in (req or {}).get("alt", []) or []:
             await execute(
-                "INSERT INTO rank_requirements_alt (rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO rank_requirements_alt (rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change, admin_only) VALUES (?, ?, ?, ?, ?, ?)",
                 (_sq_int(r.get("rank_from")), _sq_int(r.get("rank_to")),
                  _sq_int(r.get("family_contracts")), _sq_int(r.get("tuning_contracts")),
-                 _sq_int(r.get("require_surname_change"))),
+                 _sq_int(r.get("require_surname_change")), _sq_int(r.get("admin_only"))),
             )
     except Exception as e:
         print(f"[ranks-pull] warn apply: {e}")

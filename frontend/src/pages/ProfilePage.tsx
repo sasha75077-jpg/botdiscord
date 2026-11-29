@@ -149,6 +149,11 @@ export default function ProfilePage() {
                 <p className="font-semibold">
                   {data?.my_rank} → {progress.next_rank}
                 </p>
+                {progress.admin_only ? (
+                  <p className="text-sm text-blue-700 dark:text-blue-300 mt-2">
+                    Следующий ранг «{progress.next_rank}» назначается только администратором — роль выдаётся в Discord.
+                  </p>
+                ) : (
                 <div className="mt-3 space-y-3">
                   <div>
                     <p className="text-sm font-medium text-green-700 dark:text-green-300">
@@ -171,6 +176,7 @@ export default function ProfilePage() {
                     )}
                   </div>
                 </div>
+                )}
                 <p className="text-xs text-gray-500 mt-3">
                   Активация, агитации и добыча в повышение не засчитываются.
                 </p>

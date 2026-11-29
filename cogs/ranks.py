@@ -14,11 +14,13 @@ async def build_ranks_embed(guild_id: str) -> discord.Embed:
         "SELECT id, name, role_id FROM ranks WHERE guild_id = ? ORDER BY sort_order ASC",
         (guild_id,),
     )
-    main_reqs = {f"{r['rank_from']}->{r['rank_to']}": r["family_contracts"]
-                 for r in await fetch_all("SELECT rank_from, rank_to, family_contracts FROM rank_requirements_main", ())}
+    main_reqs = {f"{r['rank_from']}->{r['rank_to']}": r
+                 for r in await fetch_all(
+                     "SELECT rank_from, rank_to, family_contracts, admin_only "
+                     "FROM rank_requirements_main", ())}
     alt_reqs = {f"{r['rank_from']}->{r['rank_to']}": r
                 for r in await fetch_all(
-                    "SELECT rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change "
+                    "SELECT rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change, admin_only "
                     "FROM rank_requirements_alt", ())}
 
     embed = discord.Embed(
@@ -36,15 +38,23 @@ async def build_ranks_embed(guild_id: str) -> discord.Embed:
             nxt = ranks[i + 1]
             key = f"{r['id']}->{nxt['id']}"
             mf = main_reqs.get(key)
-            lines.append(f"Основная: семейных {mf if mf is not None else '—'} (дары, сдача, товары, ателье)")
             a = alt_reqs.get(key)
-            if a:
+            admin_only = bool(int((mf or {}).get("admin_only") or 0)) or \
+                bool(int((a or {}).get("admin_only") or 0))
+            if admin_only:
+                lines.append("Следующий ранг: только администратор (роль в Discord)")
+            else:
                 lines.append(
-                    f"Альт: семейных {a['family_contracts']}, личных {a['tuning_contracts']} "
-                    "(тюнинг, курьер)"
+                    f"Основная: семейных {(mf or {}).get('family_contracts', '—')} "
+                    "(дары, сдача, товары, ателье)"
                 )
-                if int(a.get("require_surname_change") or 0):
-                    lines.append("Альт: нужна смена фамилии")
+                if a:
+                    lines.append(
+                        f"Альт: семейных {a['family_contracts']}, личных {a['tuning_contracts']} "
+                        "(тюнинг, курьер)"
+                    )
+                    if int(a.get("require_surname_change") or 0):
+                        lines.append("Альт: нужна смена фамилии")
         embed.add_field(name=f"{i + 1}. {r['name']}", value="\n".join(lines), inline=False)
     if not ranks:
         embed.description = "Лестница рангов пуста — настрой на сайте (Ранги)."
@@ -139,7 +149,7 @@ async def get_next_rank(guild_id: str, current_rank_id: int):
 async def get_main_req(guild_id: str, rank_from: int, rank_to: int):
     """Получить требования основной системы повышения"""
     return await fetch_one(
-        "SELECT family_contracts FROM rank_requirements_main "
+        "SELECT family_contracts, admin_only FROM rank_requirements_main "
         "WHERE rank_from = ? AND rank_to = ?",
         (rank_from, rank_to),
     )
@@ -148,9 +158,17 @@ async def get_main_req(guild_id: str, rank_from: int, rank_to: int):
 async def get_alt_req(guild_id: str, rank_from: int, rank_to: int):
     """Получить требования альтернативной системы повышения"""
     return await fetch_one(
-        "SELECT family_contracts, tuning_contracts, require_surname_change FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?",
+        "SELECT family_contracts, tuning_contracts, require_surname_change, admin_only FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?",
         (rank_from, rank_to),
     )
+
+
+def _admin_only_req(value) -> bool:
+    """Очень больше числа в требованиях = ранг выдаёт только администратор."""
+    try:
+        return int(value or 0) > 1_000_000
+    except (TypeError, ValueError):
+        return False
 
 
 async def promotion_status(discord_id: str, guild_id: str, system_type: str):
@@ -172,6 +190,12 @@ async def promotion_status(discord_id: str, guild_id: str, system_type: str):
     if system_type == SYSTEM_MAIN:
         req = await get_main_req(guild_id, u["current_rank_id"], nxt["rank_id"])
         need_fam = int(req["family_contracts"]) if req else 0
+        if int((req or {}).get("admin_only") or 0) or _admin_only_req(need_fam):
+            return {
+                "ok": False,
+                "msg": "Следующий ранг назначается только администратором (роль в Discord).",
+                "data": None,
+            }
         ok = fam >= need_fam
         return {
             "ok": ok,
@@ -190,6 +214,13 @@ async def promotion_status(discord_id: str, guild_id: str, system_type: str):
         need_fam = int(req["family_contracts"]) if req else 0
         need_tun = int(req["tuning_contracts"]) if req else 0
         need_name = int(req["require_surname_change"]) if req else 0
+
+        if int((req or {}).get("admin_only") or 0) or any(_admin_only_req(v) for v in (need_fam, need_tun)):
+            return {
+                "ok": False,
+                "msg": "Следующий ранг назначается только администратором (роль в Discord).",
+                "data": None,
+            }
 
         ok = (fam >= need_fam) and (tun >= need_tun) and ((not need_name) or surname_changed == 1)
         return {

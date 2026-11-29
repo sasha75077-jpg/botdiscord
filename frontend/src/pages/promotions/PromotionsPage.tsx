@@ -119,24 +119,31 @@ export default function PromotionsPage() {
               )}
             </div>
           </div>
-          <div className="flex gap-2 flex-wrap">
-            <button
-              className="btn btn-primary flex items-center gap-2 disabled:opacity-40"
-              disabled={submit.isPending || active || !submitButtons('main') || !p.next_rank_id}
-              onClick={() => submit.mutate('main')}
-            >
-              <CheckCircle size={16} /> Подать (основная — семейные)
-            </button>
-            <button
-              className="btn btn-primary flex items-center gap-2 disabled:opacity-40"
-              disabled={submit.isPending || active || !submitButtons('alt') || !p.next_rank_id}
-              onClick={() => submit.mutate('alt')}
-            >
-              <CheckCircle size={16} /> Подать (альтернативная — семейные + личные)
-            </button>
-          </div>
+          {p.admin_only ? (
+            <p className="text-sm text-blue-700 dark:text-blue-300 mb-3">
+              Следующий ранг «{p.next_rank}» назначается только администратором — роль выдаётся в Discord.
+              Подача повышения через сайт недоступна.
+            </p>
+          ) : (
+            <div className="flex gap-2 flex-wrap">
+              <button
+                className="btn btn-primary flex items-center gap-2 disabled:opacity-40"
+                disabled={submit.isPending || active || !submitButtons('main') || !p.next_rank_id}
+                onClick={() => submit.mutate('main')}
+              >
+                <CheckCircle size={16} /> Подать (основная — семейные)
+              </button>
+              <button
+                className="btn btn-primary flex items-center gap-2 disabled:opacity-40"
+                disabled={submit.isPending || active || !submitButtons('alt') || !p.next_rank_id}
+                onClick={() => submit.mutate('alt')}
+              >
+                <CheckCircle size={16} /> Подать (альтернативная — семейные + личные)
+              </button>
+            </div>
+          )}
           {active && <p className="text-sm text-yellow-600 dark:text-yellow-400 mt-3">У тебя уже есть отчёт на рассмотрении.</p>}
-          {!p.next_rank_id && <p className="text-sm text-gray-500 mt-3">Лестница рангов не настроена.</p>}
+          {!p.next_rank_id && !p.admin_only && <p className="text-sm text-gray-500 mt-3">Лестница рангов не настроена.</p>}
         </div>
       )}
 

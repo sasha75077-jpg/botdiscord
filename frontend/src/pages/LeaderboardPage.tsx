@@ -91,18 +91,26 @@ export default function LeaderboardPage() {
                   {m.next_rank ? ` → ${m.next_rank}` : ' • макс'}
                 </p>
               </div>
-              <div className="hidden lg:block w-36 flex-shrink-0">
-                <p className="text-xs text-gray-500 mb-1">Семейные (осн.)</p>
-                <Bar done={m.family_done} need={m.family_need} />
-              </div>
-              <div className="hidden lg:block w-36 flex-shrink-0">
-                <p className="text-xs text-gray-500 mb-1">Семейные (альт)</p>
-                <Bar done={m.family_done} need={m.alt_family_need} />
-              </div>
-              <div className="hidden lg:block w-36 flex-shrink-0">
-                <p className="text-xs text-gray-500 mb-1">Личные (альт)</p>
-                <Bar done={m.personal_done} need={m.personal_need} />
-              </div>
+              {m.admin_only ? (
+                <div className="hidden lg:block w-48 flex-shrink-0 text-xs text-blue-700 dark:text-blue-300">
+                  Следующий ранг — только администратор
+                </div>
+              ) : (
+                <>
+                  <div className="hidden lg:block w-36 flex-shrink-0">
+                    <p className="text-xs text-gray-500 mb-1">Семейные (осн.)</p>
+                    <Bar done={m.family_done} need={m.family_need} />
+                  </div>
+                  <div className="hidden lg:block w-36 flex-shrink-0">
+                    <p className="text-xs text-gray-500 mb-1">Семейные (альт)</p>
+                    <Bar done={m.family_done} need={m.alt_family_need} />
+                  </div>
+                  <div className="hidden lg:block w-36 flex-shrink-0">
+                    <p className="text-xs text-gray-500 mb-1">Личные (альт)</p>
+                    <Bar done={m.personal_done} need={m.personal_need} />
+                  </div>
+                </>
+              )}
               <div className="text-center flex-shrink-0 w-16">
                 <p className="font-bold text-lg">{m.family_done + m.personal_done}</p>
                 <p className="text-xs text-gray-500">всего</p>

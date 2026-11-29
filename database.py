@@ -231,6 +231,15 @@ async def migrate_db():
             except Exception:
                 pass  # колонка уже есть
 
+        # admin_only: ранг выдаётся только администратором (роль в Discord),
+        # а не начисляется за контракты. Старые «недостижимые» числа больше не нужны.
+        for tname in ("rank_requirements_main", "rank_requirements_alt"):
+            try:
+                await db.execute(
+                    f"ALTER TABLE {tname} ADD COLUMN admin_only INTEGER NOT NULL DEFAULT 0")
+            except Exception:
+                pass  # колонка уже есть
+
         # rank_requirements_*: снять легаси-FK на ranks_old.
         # ranks_old содержит только старые ранги одной гильдии (id 3-10), а ranks —
         # мультигильдийная, где у других серверов id выше (11-18). Из-за этого

@@ -78,23 +78,25 @@ ranks.put('/:guildId/requirements', async (c) => {
   const guildId = c.req.param('guildId')
   if (!(await isStaff(c, c.env, guildId))) return c.json({ error: 'Forbidden' }, 403)
   const body = await c.req.json<{
-    main?: Array<{ rank_from: number; rank_to: number; family_contracts: number }>;
-    alt?: Array<{ rank_from: number; rank_to: number; family_contracts: number; tuning_contracts: number; require_surname_change?: number }>;
+    main?: Array<{ rank_from: number; rank_to: number; family_contracts: number; admin_only?: number }>;
+    alt?: Array<{ rank_from: number; rank_to: number; family_contracts: number; tuning_contracts: number; require_surname_change?: number; admin_only?: number }>;
   }>()
   const batch: any[] = []
   for (const r of body.main || []) {
     batch.push(c.env.DB.prepare(
-      `INSERT INTO rank_requirements_main (rank_from, rank_to, family_contracts) VALUES (?, ?, ?)
-       ON CONFLICT(rank_from, rank_to) DO UPDATE SET family_contracts = ?`
-    ).bind(r.rank_from, r.rank_to, r.family_contracts, r.family_contracts))
+      `INSERT INTO rank_requirements_main (rank_from, rank_to, family_contracts, admin_only) VALUES (?, ?, ?, ?)
+       ON CONFLICT(rank_from, rank_to) DO UPDATE SET family_contracts = ?, admin_only = ?`
+    ).bind(r.rank_from, r.rank_to, r.family_contracts, Number(r.admin_only || 0),
+      r.family_contracts, Number(r.admin_only || 0)))
   }
   for (const r of body.alt || []) {
     batch.push(c.env.DB.prepare(
-      `INSERT INTO rank_requirements_alt (rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change, system_type)
-       VALUES (?, ?, ?, ?, ?, 'main')
-       ON CONFLICT(rank_from, rank_to) DO UPDATE SET family_contracts = ?, tuning_contracts = ?, require_surname_change = ?`
+      `INSERT INTO rank_requirements_alt (rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change, admin_only, system_type)
+       VALUES (?, ?, ?, ?, ?, ?, 'main')
+       ON CONFLICT(rank_from, rank_to) DO UPDATE SET family_contracts = ?, tuning_contracts = ?, require_surname_change = ?, admin_only = ?`
     ).bind(r.rank_from, r.rank_to, r.family_contracts, r.tuning_contracts, Number(r.require_surname_change || 0),
-      r.family_contracts, r.tuning_contracts, Number(r.require_surname_change || 0)))
+      Number(r.admin_only || 0), r.family_contracts, r.tuning_contracts,
+      Number(r.require_surname_change || 0), Number(r.admin_only || 0)))
   }
   for (let i = 0; i < batch.length; i += 50) {
     await c.env.DB.batch(batch.slice(i, i + 50))

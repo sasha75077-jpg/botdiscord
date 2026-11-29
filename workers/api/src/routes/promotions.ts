@@ -86,6 +86,17 @@ async function userTotals(env: Env, guildId: string, discordId: string) {
   }
 }
 
+// Очень большие значения в требованиях — это не «надо собрать», а маркер
+// «ранг выдаёт только администратор» (роль ставится в Discord вручную).
+function isAdminOnly(value: unknown): boolean {
+  const n = Number(value || 0)
+  return Number.isFinite(n) && n > 1_000_000
+}
+
+function reqOrNull(value: unknown): number | null {
+  return isAdminOnly(value) ? null : (value === undefined || value === null ? null : Number(value))
+}
+
 async function progress(env: Env, guildId: string, discordId: string) {
   const ranks = (await env.DB.prepare(
     'SELECT id, name, role_id, sort_order FROM ranks WHERE guild_id = ? ORDER BY sort_order ASC'
@@ -95,22 +106,26 @@ async function progress(env: Env, guildId: string, discordId: string) {
   const next = idx >= 0 ? ranks[idx + 1] : null
   const totals = await userTotals(env, guildId, discordId)
   const mainReq: any = next ? await env.DB.prepare(
-    'SELECT family_contracts FROM rank_requirements_main WHERE rank_from = ? AND rank_to = ?'
+    'SELECT family_contracts, admin_only FROM rank_requirements_main WHERE rank_from = ? AND rank_to = ?'
   ).bind(cur!.id, next.id).first() : null
   const altReq: any = next ? await env.DB.prepare(
-    'SELECT family_contracts, tuning_contracts, require_surname_change FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
+    'SELECT family_contracts, tuning_contracts, require_surname_change, admin_only FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
   ).bind(cur!.id, next.id).first() : null
+  const adminOnly = !!Number(mainReq?.admin_only || 0) || !!Number(altReq?.admin_only || 0) ||
+    isAdminOnly(mainReq?.family_contracts) ||
+    isAdminOnly(altReq?.family_contracts) || isAdminOnly(altReq?.tuning_contracts)
   return {
     rank: cur?.name || null,
     rank_id: cur?.id || null,
     next_rank: next?.name || null,
-    next_rank_id: next?.id || null,
+    next_rank_id: adminOnly ? null : next?.id ?? null,
+    admin_only: adminOnly,
     ladder: ranks,
     family_have: totals.family_total,
-    family_need: mainReq?.family_contracts ?? null,
+    family_need: adminOnly ? null : reqOrNull(mainReq?.family_contracts),
     personal_have: totals.tuning_total,
-    personal_need: altReq?.tuning_contracts ?? null,
-    alt_family_need: altReq?.family_contracts ?? null,
+    personal_need: adminOnly ? null : reqOrNull(altReq?.tuning_contracts),
+    alt_family_need: adminOnly ? null : reqOrNull(altReq?.family_contracts),
     surname_required: !!Number(altReq?.require_surname_change || 0),
     surname_changed: !!totals.surname_changed,
   }
@@ -312,6 +327,9 @@ promos.post('/:guildId/promotion-reports', async (c) => {
   ).bind(discordId, guildId).run()
 
   const p = await progress(c.env, guildId, discordId)
+  if (p.admin_only) {
+    return c.json({ error: 'Этот ранг назначается только администратором (роль в Discord).' }, 403)
+  }
   if (!p.next_rank_id || !p.rank_id) {
     return c.json({ error: 'Следующий ранг не найден — проверь лестницу рангов.' }, 400)
   }
