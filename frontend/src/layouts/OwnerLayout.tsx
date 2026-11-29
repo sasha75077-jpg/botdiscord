@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import ThemeToggle from '@/components/ThemeToggle';
 import WinterToggle from '@/components/WinterToggle';
+import WinterGarland from '@/components/WinterGarland';
 import {
   LayoutDashboard,
   Server,
@@ -119,6 +120,7 @@ export default function OwnerLayout({ children }: Props) {
       <div className="lg:pl-64">
         {/* Header */}
         <header className="bg-white dark:bg-dark-800 border-b border-gray-200 dark:border-dark-700 sticky top-0 z-30">
+          <WinterGarland />
           <div className="flex items-center justify-between px-6 py-4">
             <button
               onClick={() => setSidebarOpen(true)}

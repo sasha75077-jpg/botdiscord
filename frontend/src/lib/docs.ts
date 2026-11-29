@@ -26,11 +26,6 @@ export const PANEL_LINKS = [
     url: 'https://botdiscord-87a.pages.dev/#/',
     hint: 'Дополнительная копия интерфейса.',
   },
-  {
-    label: 'API Worker',
-    url: 'https://melancholia-api.sasha75077.workers.dev',
-    hint: 'Технический адрес API, используется панелью автоматически.',
-  },
 ];
 
 const USER_DOCS: DocSet = {

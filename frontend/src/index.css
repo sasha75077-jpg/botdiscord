@@ -115,32 +115,51 @@
   animation-delay: -3s;
 }
 
-/* Лёгкий иней и гирлянда на карточках/панелях */
-html.winter .card {
-  position: relative;
-  border: 1px solid rgba(186, 230, 253, 0.45);
-  box-shadow: 0 4px 24px rgba(14, 165, 233, 0.08);
+/* Гирлянда только на верхней строке (шапке) */
+@keyframes bulb-shimmer {
+  0%   { background-color: #ef4444; box-shadow: 0 0 6px 1px rgba(239, 68, 68, 0.85); }
+  25%  { background-color: #f59e0b; box-shadow: 0 0 6px 1px rgba(245, 158, 11, 0.85); }
+  50%  { background-color: #22c55e; box-shadow: 0 0 6px 1px rgba(34, 197, 94, 0.85); }
+  75%  { background-color: #38bdf8; box-shadow: 0 0 6px 1px rgba(56, 189, 248, 0.85); }
+  100% { background-color: #a855f7; box-shadow: 0 0 6px 1px rgba(168, 85, 247, 0.85); }
 }
-html.winter .card::after {
+
+.winter-garland {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 18px;
+  z-index: 40;
+  pointer-events: none;
+  color: rgba(100, 116, 139, 0.65);
+}
+html.dark .winter-garland {
+  color: rgba(148, 163, 184, 0.5);
+}
+.winter-garland-wire {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 18px;
+}
+.garland-bulb {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  border-radius: 9999px;
+  background-color: #ef4444;
+  box-shadow: 0 0 6px 1px rgba(239, 68, 68, 0.85);
+  animation: bulb-shimmer 3.2s linear infinite;
+}
+.garland-bulb::before {
   content: '';
   position: absolute;
-  top: 8px;
-  left: 14px;
-  right: 14px;
-  height: 5px;
-  pointer-events: none;
-  z-index: 0;
-  background-image: radial-gradient(circle, rgba(255, 220, 140, 0.95) 0 2px, transparent 2.5px);
-  background-size: 28px 5px;
-  opacity: 0.6;
-  animation: glow-pulse 6s ease-in-out infinite;
-}
-html.winter.dark .card {
-  border-color: rgba(125, 211, 252, 0.18);
-  box-shadow: 0 4px 28px rgba(56, 189, 248, 0.09);
-}
-html.winter.dark .card::after {
-  opacity: 0.4;
+  top: -2px;
+  left: 2px;
+  width: 3px;
+  height: 3px;
+  border-radius: 1px;
+  background: rgba(71, 85, 105, 0.9);
 }
 
 /* Подсвечиваемые «переключатели» в навигации */
