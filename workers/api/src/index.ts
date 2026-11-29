@@ -17,6 +17,9 @@ import { presenceRoutes } from './routes/presence'
 import { contractActivationRoutes } from './routes/contract-activations'
 import { promotionsRoutes } from './routes/promotions'
 import { runActivationSweep } from './activation-cron'
+import { LocalRelay } from './local-relay'
+
+export { LocalRelay }
 
 export interface Env {
   DB: D1Database
@@ -31,6 +34,7 @@ export interface Env {
   DISCORD_API_ENDPOINT: string
   FRONTEND_URL: string
   SYNC_SECRET?: string
+  LOCAL_RELAY?: DurableObjectNamespace
 }
 
 const app = new Hono<{ Bindings: Env }>()
@@ -58,6 +62,27 @@ app.use('*', cors({
 // Health check
 app.get('/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }))
 
+// Проверка со стороны агента: видит ли Worker его соединение.
+app.get('/_relay/status', async (c) => {
+  if (!c.env.SYNC_SECRET || c.req.query('secret') !== c.env.SYNC_SECRET) {
+    return c.json({ error: 'Forbidden' }, 403)
+  }
+  if (!c.env.LOCAL_RELAY) return c.json({ error: 'Relay not configured' }, 503)
+  const stub = c.env.LOCAL_RELAY.get(c.env.LOCAL_RELAY.idFromName('panel-agent'))
+  return stub.fetch('https://relay/status')
+})
+
+// Локальный агент подключается сюда по WebSocket. Через него идут запросы
+// сайта, когда база живёт на компьютере.
+app.all('/_relay', async (c) => {
+  if (!c.env.SYNC_SECRET || c.req.query('secret') !== c.env.SYNC_SECRET) {
+    return c.json({ error: 'Forbidden' }, 403)
+  }
+  if (!c.env.LOCAL_RELAY) return c.json({ error: 'Relay not configured' }, 503)
+  const stub = c.env.LOCAL_RELAY.get(c.env.LOCAL_RELAY.idFromName('panel-agent'))
+  return stub.fetch(c.req.raw)
+})
+
 // Routes
 app.route('/auth', authRoutes)
 app.route('/guilds', guildsRoutes)
@@ -82,8 +107,86 @@ app.route('/guilds', presenceRoutes)
 app.route('/guilds', contractActivationRoutes)
 app.route('/guilds', promotionsRoutes)
 
+const CORS_ORIGINS = [
+  'https://sasha75077-jpg.github.io',
+  'https://melancholia-panel.sasha75077.workers.dev',
+  'https://botdiscord-87a.pages.dev',
+  'http://localhost:5173',
+]
+
+function withCors(response: Response, request: Request): Response {
+  const origin = request.headers.get('Origin') || ''
+  const headers = new Headers(response.headers)
+  headers.set('X-Local-Panel', '1')
+  if (!CORS_ORIGINS.includes(origin)) {
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    })
+  }
+  headers.set('Access-Control-Allow-Origin', origin)
+  headers.set('Access-Control-Allow-Credentials', 'true')
+  headers.set('Vary', 'Origin')
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
+function relayStub(env: Env): DurableObjectStub | null {
+  if (!env.LOCAL_RELAY) return null
+  return env.LOCAL_RELAY.get(env.LOCAL_RELAY.idFromName('panel-agent'))
+}
+
+async function relayConnected(env: Env): Promise<boolean> {
+  const stub = relayStub(env)
+  if (!stub) return false
+  try {
+    const response = await stub.fetch('https://relay/status')
+    return response.status === 200 && Boolean(((await response.json()) as any).connected)
+  } catch {
+    return false
+  }
+}
+
+// Пока агент на компьютере подключён, сайт работает с локальной базой.
+// Если компьютер выключен — остаётся старый режим D1, панель не падает.
+async function viaLocal(request: Request, env: Env): Promise<Response | null> {
+  const stub = relayStub(env)
+  if (!stub || !(await relayConnected(env))) return null
+  const url = new URL(request.url)
+  const body = ['GET', 'HEAD'].includes(request.method.toUpperCase())
+    ? ''
+    : await request.text()
+  const response = await stub.fetch('https://relay/call', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      method: request.method,
+      path: url.pathname + url.search,
+      headers: Object.fromEntries(request.headers),
+      body,
+    }),
+  })
+  return withCors(response, request)
+}
+
 const scheduled: ExportedHandlerScheduledHandler<Env> = async (_controller, env, ctx) => {
+  // Проверку активаций делает локальный API, пока агент подключён.
+  if (await relayConnected(env)) return
   ctx.waitUntil(runActivationSweep(env))
 }
 
-export default { fetch: app.fetch, scheduled }
+export default {
+  fetch: async (request: Request, env: Env, ctx: ExecutionContext) => {
+    const path = new URL(request.url).pathname
+    // Preflight, подключение агента и health обрабатывает сам Worker.
+    if (request.method === 'OPTIONS' || path.startsWith('/_relay') || path === '/health') {
+      return app.fetch(request, env, ctx)
+    }
+    return (await viaLocal(request, env)) || app.fetch(request, env, ctx)
+  },
+  scheduled,
+}

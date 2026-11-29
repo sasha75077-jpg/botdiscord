@@ -49,9 +49,6 @@ DEFAULT_QUESTIONS = [
     {"id": "reason", "label": "Почему хотите вступить", "required": True, "min": 20},
 ]
 
-PANEL_API_URL = "https://melancholia-api.sasha75077.workers.dev"
-
-
 def _panel_key():
     import os
     return os.getenv("PANEL_SYNC_SECRET", "")

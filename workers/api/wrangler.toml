@@ -25,6 +25,15 @@ database_id = "c841094d-0183-4369-ae5e-43cca4c2632f"
 # binding = "CACHE"
 # id = "placeholder"
 
+# Мост к локальному API на компьютере (вместо туннеля и домена).
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LocalRelay"]
+
+[[durable_objects.bindings]]
+name = "LOCAL_RELAY"
+class_name = "LocalRelay"
+
 # Environment variables
 [vars]
 DISCORD_API_ENDPOINT = "https://discord.com/api/v10"

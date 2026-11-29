@@ -1,73 +1,43 @@
-# Локальный API для «кто в сети»
+# Панель с базой на компьютере
 
-Небольшой HTTP-сервер на Node.js, который хранит активные сессии панели в **локальной `bot.db`** вместо Cloudflare D1. Это убирает основную трату дневного лимита записи D1: раньше каждый открытый дашборд писал туда heartbeat каждые 45 секунд.
+Весь сайт теперь работает с базой `site.db` на этом ПК. Cloudflare D1 больше не читается и не пишется, пока включён локальный API. Дневных лимитов записи нет.
 
-Остальные разделы панели по-прежнему работают через Worker API — ничего переносить не нужно.
+Адрес сайта не менялся: `https://melancholia-api.sasha75077.workers.dev`. Worker просто пересылает запросы браузера на компьютер через исходящий WebSocket — туннель, домен и настройки OAuth не нужны.
 
-## 1. Запуск сервера
+## Как запустить
 
-Node.js 22+ (проверено на 24.x, встроенный `node:sqlite`, сторонних пакетов нет):
+1. Установи Node.js 22+ (проверено на 24.x, сторонние пакеты не нужны).
+2. Убедись, что рядом есть `site.db` (копия базы панели) и `local-api/.env.local` с секретами. Оба файла в `.gitignore`, в репозиторий не попадают.
+3. Запусти `local-api/start.bat` (или вручную `node local-api/server.mjs`).
 
-```powershell
-node local-api/server.mjs
-```
-
-Сервер слушает `127.0.0.1:8788`, читает `DISCORD_TOKEN` и `PANEL_API_URL` из `.env` в корне проекта, JWT проверяет через Worker (`GET /auth/me`) — секрет `SECRET_KEY` локально дублировать не надо.
-
-Проверка:
+Сервер слушает `127.0.0.1:8788`, открывает WebSocket к Worker и пишет в `site.db`. Проверка:
 
 ```powershell
 curl.exe http://127.0.0.1:8788/health
 ```
 
-В `bot.db` появится таблица `presence` (создаётся автоматически, бота это не ломает).
+В логе должна появиться строка «подключено — сайт использует локальную базу». Бот также ходит на `http://127.0.0.1:8788` — для него в `.env` выставлен `PANEL_API_URL`, перезапуск бота после смены адреса обязателен.
 
-## 2. Публичный адрес через Cloudflare Tunnel
+## Что где лежит
 
-Постоянный адрес нужен, потому что frontend на GitHub Pages обращается к API из браузера. Домен уже должен быть добавлен в аккаунт Cloudflare.
+| Файл | Назначение |
+|---|---|
+| `site.db` | База сайта: заявки, контракты, бонусы, ранги, онлайн и т.д. |
+| `bot.db` | База Discord-бота (источник правды для созданных ботом данных) |
+| `local-api/server.mjs` | Локальный API + агент, который подключается к Worker |
+| `local-api/worker-bundle.mjs` | Тот же код API, что работал в Cloudflare Worker |
+| `local-api/.env.local` | Секреты панели (SECRET_KEY, Discord OAuth и т.д.) |
+| `local-api/start.bat` | Быстрый запуск бота и локального API |
+
+## Важно
+
+- Если компьютер выключен или локальный API не запущен, сайт автоматически возвращается к старому режиму D1. Чтобы лимиты точно не расходовались, держи `start.bat` включённым (можно добавить ярлык в автозагрузку).
+- Discord OAuth-перенаправление менять не надо: оно указывает на фронтенд, а не на API.
+- При изменении кода в `workers/api/src` нужно пересобрать локальный бандл:
 
 ```powershell
-winget install Cloudflare.cloudflared
-cloudflared tunnel login
-cloudflared tunnel create melancholia-local
-cloudflared tunnel route dns melancholia-local api.example.com
-cloudflared tunnel run melancholia-local
+& 'frontend\node_modules\.bin\esbuild.cmd' 'local-api\entry.ts' --bundle --platform=node --format=esm --target=node22 --alias:cloudflare:workers=./local-api/do-stub.ts --outfile='local-api\worker-bundle.mjs' --log-level=warning
+npx wrangler deploy   # из папки workers/api
 ```
 
-Перед `tunnel run` создай `%USERPROFILE%\.cloudflared\config.yml`:
-
-```yaml
-tunnel: <UUID из вывода tunnel create>
-credentials-file: C:\Users\<Ты>\.cloudflared\<UUID>.json
-
-ingress:
-  - hostname: api.example.com
-    service: http://127.0.0.1:8788
-  - service: http_status:404
-```
-
-`api.example.com` замени на свой поддомен. Discord OAuth-redirect менять **не надо**: он указывает на фронтенд, а не на API.
-
-## 3. Подключить frontend
-
-Укажи адрес туннеля в одном из двух мест (frontend соберётся с этим адресом):
-
-- для GitHub Pages — переменная репозитория `VITE_PRESENCE_API_URL` (Settings → Secrets and variables → Actions → Variables). Workflow уже читает её через `${{ vars.VITE_PRESENCE_API_URL }}`;
-- для локальной сборки Worker-панели — раскомментируй `VITE_PRESENCE_API_URL` в `frontend/.env.production`.
-
-Затем пересобери и задеплой frontend (Pages и/или `workers/panel`). Если переменная пуста — онлайн по-прежнему идёт через Worker API, как раньше.
-
-## 4. Поведение
-
-- Пока бот/локальный API/туннель включены — онлайн хранится в `bot.db`, запись в D1 не происходит вообще.
-- Если туннель или локальный сервер выключен — список онлайна будет пустым/недоступным; остальная панель продолжает работать через Worker.
-- «Онлайн» считается активность за последние 15 минут (запас на перезапуск туннеля), хотя браузер пингует каждые 45 секунд.
-
-## Переменные окружения
-
-| Переменная | По умолчанию | Назначение |
-|---|---|---|
-| `LOCAL_PRESENCE_PORT` | `8788` | Порт локального сервера |
-| `LOCAL_BOT_DB` | `bot.db` | Путь к базе бота |
-| `PANEL_API_URL` | Worker API | Откуда проверять JWT |
-| `DISCORD_TOKEN` | из `.env` | Подстановка ника/аватара через Discord API |
+- Переменные окружения: `LOCAL_API_PORT` (по умолчанию 8788), `SITE_DB_PATH` (по умолчанию `site.db`), `RELAY_URL` (адрес моста в Worker).

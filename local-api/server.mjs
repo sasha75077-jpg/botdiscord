@@ -1,180 +1,257 @@
-// Локальный API только для блока «кто в сети».
-// Пишет в bot.db (источник правды) и не расходует дневной лимит записи D1.
-// Остальные запросы панели по-прежнему идут в Worker API.
+// Локальный API панели: тот же код, что работал в Cloudflare Worker,
+// но база — обычный SQLite-файл site.db на этом компьютере.
+// Никаких записей в D1 и дневных лимитов.
 //
-// Запуск: node local-api/server.mjs   (порт 8788, слушает только 127.0.0.1)
+// Запуск: node local-api/server.mjs   (слушает 127.0.0.1:8788)
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
+import api, { runActivationSweep } from './worker-bundle.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const PORT = Number(process.env.LOCAL_API_PORT || 8788)
+const DB_PATH = path.resolve(root, process.env.SITE_DB_PATH || 'site.db')
 
-function dotenv() {
+function readEnv(file) {
   const out = {}
-  const file = path.join(root, '.env')
   if (!fs.existsSync(file)) return out
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
     const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line)
     if (!m) continue
-    out[m[1]] = m[2].trim().replace(/^["']|["']$/g, '')
+    let value = m[2]
+    if (value.startsWith('"')) {
+      try { value = JSON.parse(value) } catch { value = value.replace(/^"|"$/g, '') }
+    } else {
+      value = value.replace(/^'|'$/g, '')
+    }
+    out[m[1]] = value
   }
   return out
 }
 
-const env = { ...dotenv(), ...process.env }
-const PORT = Number(env.LOCAL_PRESENCE_PORT || 8788)
-const DB_PATH = path.resolve(root, env.LOCAL_BOT_DB || 'bot.db')
-const API_URL = (env.PANEL_API_URL || 'https://melancholia-api.sasha75077.workers.dev').replace(/\/$/, '')
-const DISCORD_API = 'https://discord.com/api/v10'
-const BOT_TOKEN = env.DISCORD_TOKEN || ''
-const ONLINE_SECONDS = 15 * 60
+// Секреты Worker скопированы в .env.local (не попадает в git); остальное из .env.
+const cfg = {
+  ...readEnv(path.join(root, '.env')),
+  ...readEnv(path.join(root, 'local-api', '.env.local')),
+}
 
-const ALLOWED_ORIGINS = [
-  'https://sasha75077-jpg.github.io',
-  'https://melancholia-panel.sasha75077.workers.dev',
-  'https://botdiscord-87a.pages.dev',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-]
+// Минимальная реализация D1-интерфейса поверх node:sqlite (D1 prepare/bind/all/first/run/batch).
+class Statement {
+  constructor(database, sql, bindings) {
+    this.database = database
+    this.sql = sql
+    this.bindings = bindings.map((v) => v === undefined ? null : v)
+  }
+  bind(...values) { return new Statement(this.database, this.sql, values) }
+  _stmt() { return this.database.prepare(this.sql) }
+  all() {
+    return Promise.resolve({
+      results: this._stmt().all(...this.bindings),
+      success: true,
+      meta: { rows_read: 0, rows_written: 0 },
+    })
+  }
+  first(column) {
+    const row = this._stmt().get(...this.bindings)
+    if (row === undefined || row === null) return Promise.resolve(null)
+    return Promise.resolve(column ? (row[column] ?? null) : row)
+  }
+  run() {
+    const info = this._stmt().run(...this.bindings)
+    return Promise.resolve({
+      success: true,
+      meta: {
+        changes: Number(info.changes ?? 0),
+        last_row_id: Number(info.lastInsertRowid ?? 0),
+        rows_written: Number(info.changes ?? 0),
+      },
+    })
+  }
+  raw() {
+    const rows = this._stmt().all(...this.bindings)
+    return Promise.resolve(rows.map((r) => Object.values(r)))
+  }
+}
 
-const db = new DatabaseSync(DB_PATH)
-db.exec(`
-  CREATE TABLE IF NOT EXISTS presence (
-    guild_id   TEXT NOT NULL,
-    discord_id TEXT NOT NULL,
-    last_seen  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    last_role  TEXT,
-    PRIMARY KEY (guild_id, discord_id)
-  )
-`)
+class DatabaseShim {
+  constructor(file) {
+    this.db = new DatabaseSync(file)
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;')
+  }
+  prepare(sql) { return new Statement(this.db, sql, []) }
+  batch(statements) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      for (const stmt of statements) stmt.run()
+      this.db.exec('COMMIT')
+      return Promise.resolve([])
+    } catch (e) {
+      try { this.db.exec('ROLLBACK') } catch { /* ignore */ }
+      throw e
+    }
+  }
+  exec(sql) { this.db.exec(sql) }
+}
 
-function json(res, status, body) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  })
-  res.end(JSON.stringify(body))
+const db = new DatabaseShim(DB_PATH)
+const env = {
+  DB: db,
+  DISCORD_CLIENT_ID: cfg.DISCORD_CLIENT_ID || '',
+  DISCORD_CLIENT_SECRET: cfg.DISCORD_CLIENT_SECRET || '',
+  DISCORD_BOT_TOKEN: cfg.DISCORD_BOT_TOKEN || cfg.DISCORD_TOKEN || '',
+  SECRET_KEY: cfg.SECRET_KEY || '',
+  OWNER_EMAIL: cfg.OWNER_EMAIL || '',
+  OWNER_PASSWORD: cfg.OWNER_PASSWORD || '',
+  DISCORD_API_ENDPOINT: cfg.DISCORD_API_ENDPOINT || 'https://discord.com/api/v10',
+  FRONTEND_URL: cfg.FRONTEND_URL || 'https://sasha75077-jpg.github.io/botdiscord',
+  SYNC_SECRET: cfg.SYNC_SECRET || cfg.PANEL_SYNC_SECRET || '',
+}
+
+const ctx = {
+  waitUntil(promise) { Promise.resolve(promise).catch((e) => console.error('[waitUntil]', e)) },
+  passThroughOnException() {},
 }
 
 async function readBody(req) {
-  let raw = ''
-  for await (const chunk of req) {
-    raw += chunk
-    if (raw.length > 64 * 1024) break
-  }
-  try { return raw ? JSON.parse(raw) : {} } catch { return {} }
-}
-
-// Проверяем JWT через Worker: у него есть SECRET_KEY, локально его дублировать не надо.
-async function who(req) {
-  const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
-  if (!token) return null
-  try {
-    const r = await fetch(`${API_URL}/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    if (!r.ok) return null
-    return await r.json()
-  } catch {
-    return null
-  }
-}
-
-function seenMs(value) {
-  return Date.parse(String(value || '').replace(' ', 'T') + 'Z') || 0
-}
-
-async function enrich(discordId) {
-  const fallback = { id: discordId, username: null, avatar: null }
-  if (!BOT_TOKEN) return fallback
-  try {
-    const r = await fetch(`${DISCORD_API}/users/${discordId}`, {
-      headers: { Authorization: `Bot ${BOT_TOKEN}` },
-    })
-    if (!r.ok) return fallback
-    const u = await r.json()
-    return {
-      id: discordId,
-      username: u.discriminator && u.discriminator !== '0'
-        ? `${u.username}#${u.discriminator}` : u.username,
-      avatar: u.avatar
-        ? `https://cdn.discordapp.com/avatars/${discordId}/${u.avatar}.png?size=128`
-        : null,
-    }
-  } catch {
-    return fallback
-  }
+  const parts = []
+  for await (const chunk of req) parts.push(chunk)
+  return Buffer.concat(parts).toString('utf8')
 }
 
 const server = http.createServer(async (req, res) => {
-  const origin = req.headers.origin || ''
-  if (ALLOWED_ORIGINS.includes(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin)
-    res.setHeader('Vary', 'Origin')
-    res.setHeader('Access-Control-Allow-Headers', 'authorization,content-type')
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS')
-    res.setHeader('Access-Control-Max-Age', '86400')
-  }
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204)
-    res.end()
-    return
-  }
-
-  const url = new URL(req.url || '/', `http://127.0.0.1:${PORT}`)
-  const pathname = url.pathname
-
-  if (pathname === '/health' && req.method === 'GET') {
-    return json(res, 200, { ok: true, db: DB_PATH, online_seconds: ONLINE_SECONDS })
-  }
-
-  const ping = /^\/guilds\/([^/]+)\/presence\/ping$/.exec(pathname)
-  if (ping && req.method === 'POST') {
-    const user = await who(req)
-    if (!user) return json(res, 403, { error: 'Forbidden' })
-    const guildId = ping[1]
-    const discordId = user.discord_id || (user.role === 'owner' ? 'owner' : '')
-    if (!discordId) return json(res, 403, { error: 'Forbidden' })
-    db.prepare(`
-      INSERT INTO presence (guild_id, discord_id, last_seen, last_role)
-      VALUES (?, ?, datetime('now'), ?)
-      ON CONFLICT(guild_id, discord_id) DO UPDATE SET
-        last_seen = datetime('now'), last_role = excluded.last_role
-    `).run(guildId, discordId, user.role || 'user')
-    return json(res, 200, { ok: true })
-  }
-
-  const list = /^\/guilds\/([^/]+)\/presence$/.exec(pathname)
-  if (list && req.method === 'GET') {
-    const user = await who(req)
-    if (!user || (!['owner', 'admin'].includes(user.role))) {
-      return json(res, 403, { error: 'Forbidden' })
+  try {
+    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
+    const headers = new Headers()
+    for (const [key, value] of Object.entries(req.headers)) {
+      if (['content-length', 'connection', 'host', 'transfer-encoding', 'accept-encoding'].includes(key)) continue
+      if (Array.isArray(value)) value.forEach((v) => headers.append(key, v))
+      else if (value !== undefined) headers.set(key, value)
     }
-    const guildId = list[1]
-    const limit = Math.min(Number(url.searchParams.get('limit')) || 200, 500)
-    const rows = db.prepare(
-      `SELECT discord_id, last_seen, last_role FROM presence
-       WHERE guild_id = ? ORDER BY last_seen DESC LIMIT ?`
-    ).all(guildId, limit)
-    const now = Date.now()
-    const users = await Promise.all(rows.map(async (r) => ({
-      ...r,
-      ...(await enrich(r.discord_id)),
-      online: now - seenMs(r.last_seen) <= ONLINE_SECONDS * 1000,
-    })))
-    return json(res, 200, {
-      users,
-      online_count: users.filter((u) => u.online).length,
-      online_seconds: ONLINE_SECONDS,
-      server_time: new Date(now).toISOString(),
-    })
-  }
 
-  return json(res, 404, { error: 'Not found' })
+    const hasBody = !['GET', 'HEAD'].includes(req.method || 'GET')
+    const body = hasBody ? await readBody(req) : undefined
+    const request = new Request(url, { method: req.method || 'GET', headers, body })
+    const response = await api.fetch(request, env, ctx)
+    const buffer = Buffer.from(await response.arrayBuffer())
+    res.writeHead(response.status, Object.fromEntries(response.headers.entries()))
+    res.end(buffer)
+  } catch (e) {
+    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' })
+    res.end(JSON.stringify({ error: String(e?.message || e).slice(0, 300) }))
+    console.error('[local-api]', e)
+  }
 })
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[presence-api] listening on http://127.0.0.1:${PORT} -> ${DB_PATH}`)
+  console.log(`[local-api] http://127.0.0.1:${PORT} -> ${DB_PATH}`)
+  // В Worker это делал cron "* * * * *"; здесь свой таймер раз в минуту.
+  setInterval(() => {
+    runActivationSweep(env).catch((e) => console.error('[activation-cron]', e))
+  }, 60_000)
 })
+
+// Исходящий WebSocket к Worker. Сайт по-прежнему открывает прежний адрес,
+// а Worker пересылает запросы сюда — туннель и постоянный домен не нужны.
+const RELAY_URL = (cfg.RELAY_URL || 'https://melancholia-api.sasha75077.workers.dev/_relay').replace(/\/$/, '')
+
+async function handleRelayMessage(ws, raw) {
+  let msg
+  try { msg = JSON.parse(String(raw)) } catch { return }
+  if (msg?.type !== 'request') return
+
+  const sendJson = (status, body) => {
+    if (ws.readyState !== WebSocket.OPEN) return
+    ws.send(JSON.stringify({
+      type: 'response',
+      id: msg.id,
+      status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      bodyB64: Buffer.from(JSON.stringify(body)).toString('base64'),
+    }))
+  }
+
+  try {
+    const url = new URL(msg.path || '/', `http://127.0.0.1:${PORT}`)
+    const method = String(msg.method || 'GET')
+    const bodyText = msg.bodyB64
+      ? Buffer.from(msg.bodyB64, 'base64').toString('utf8')
+      : (msg.body || undefined)
+    const request = new Request(url, {
+      method,
+      headers: msg.headers || {},
+      body: ['GET', 'HEAD'].includes(method.toUpperCase()) ? undefined : bodyText,
+    })
+    const response = await api.fetch(request, env, ctx)
+    const buffer = Buffer.from(await response.arrayBuffer())
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'response',
+        id: msg.id,
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        bodyB64: buffer.toString('base64'),
+      }))
+    }
+  } catch (e) {
+    sendJson(500, { error: String(e?.message || e).slice(0, 300) })
+  }
+}
+
+let relaySocket = null
+let reconnectTimer = null
+
+function scheduleReconnect() {
+  if (reconnectTimer) return
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
+    connectRelay()
+  }, 5000)
+}
+
+function connectRelay() {
+  if (!env.SYNC_SECRET) {
+    console.log('[relay] SYNC_SECRET пуст — мост к сайту выключен')
+    return
+  }
+  const url = `${RELAY_URL}?secret=${encodeURIComponent(env.SYNC_SECRET)}`
+  let ws
+  try {
+    ws = new WebSocket(url)
+  } catch (e) {
+    console.error('[relay] не удалось создать соединение:', e)
+    scheduleReconnect()
+    return
+  }
+  relaySocket = ws
+  ws.onopen = () => console.log('[relay] подключено — сайт использует локальную базу')
+  ws.onmessage = (event) => {
+    handleRelayMessage(ws, event.data).catch((e) => console.error('[relay]', e))
+  }
+  ws.onerror = () => console.error('[relay] ошибка соединения с Worker')
+  ws.onclose = () => {
+    if (relaySocket === ws) relaySocket = null
+    console.log('[relay] соединение закрыто, повтор через 5 сек')
+    scheduleReconnect()
+  }
+}
+
+connectRelay()
+
+// После перезаливки Worker старый WebSocket может остаться «открытым»
+// только на стороне компьютера. Проверяем, видит ли его Worker.
+setInterval(async () => {
+  if (!env.SYNC_SECRET || !relaySocket) return
+  try {
+    const url = `${RELAY_URL}/status?secret=${encodeURIComponent(env.SYNC_SECRET)}`
+    const response = await fetch(url, { cache: 'no-store' })
+    const data = await response.json()
+    if (!data.connected) {
+      console.log('[relay] Worker не видит соединение, переподключаемся')
+      relaySocket.close()
+    }
+  } catch {
+    // Временная ошибка сети — следующий цикл всё проверит.
+  }
+}, 20_000)
