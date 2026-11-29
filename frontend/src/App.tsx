@@ -159,6 +159,12 @@ function App() {
           <Route path="/guilds/:guildId/promotions/:id" element={<PromotionDetailPage />} />
           <Route path="/guilds" element={<div>Guilds Management</div>} />
           <Route path="/guilds/:guildId" element={<div>Guild Details</div>} />
+          <Route path="/applications" element={<ApplicationsPage />} />
+          <Route path="/applications/new" element={<NewApplicationPage />} />
+          <Route path="/applications/:id" element={<ApplicationDetailPage />} />
+          <Route path="/guilds/:guildId/applications" element={<ApplicationsPage />} />
+          <Route path="/guilds/:guildId/applications/new" element={<NewApplicationPage />} />
+          <Route path="/guilds/:guildId/applications/:id" element={<ApplicationDetailPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </OwnerLayout>

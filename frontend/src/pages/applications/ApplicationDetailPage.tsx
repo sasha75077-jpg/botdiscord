@@ -5,6 +5,7 @@ import { applicationsApi, guildsApi, asArray, KICK_LABELS } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { ArrowLeft, CheckCircle, XCircle, Hand, Send, Trash2 } from 'lucide-react';
 import { DEFAULT_QUESTIONS, type Question } from '@/components/ApplicationForm';
+import { useGuildParamSync } from '@/hooks/useGuildParamSync';
 
 function Person({ p, label }: { p: any; label: string }) {
   if (!p?.id) return null;
@@ -26,11 +27,13 @@ function Person({ p, label }: { p: any; label: string }) {
 }
 
 export default function ApplicationDetailPage() {
-  const { id } = useParams<{ id: string }>();
+  const { id, guildId: paramGuildId } = useParams<{ id: string; guildId: string }>();
   const appId = Number(id);
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
-  const guildId = user?.guild_id || '';
+  useGuildParamSync();
+  const guildId = paramGuildId ?? user?.guild_id ?? '';
+  const guildBase = paramGuildId ? `/guilds/${paramGuildId}` : '';
   const isOwner = user?.role === 'owner';
   const isAdmin = isOwner || user?.role === 'admin';
   const isStaff = isAdmin || user?.role === 'recruiter';
@@ -118,7 +121,7 @@ export default function ApplicationDetailPage() {
 
   return (
     <div className="space-y-6">
-      <Link to="/applications" className="btn btn-secondary inline-flex items-center gap-2">
+      <Link to={`${guildBase}/applications`} className="btn btn-secondary inline-flex items-center gap-2">
         <ArrowLeft size={18} /> Все заявки
       </Link>
 

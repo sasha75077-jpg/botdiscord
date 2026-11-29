@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { applicationsApi, guildsApi, asArray, KICK_LABELS } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { ClipboardList, Plus, Trash2, Save } from 'lucide-react';
 import { DEFAULT_QUESTIONS, type Question } from '@/components/ApplicationForm';
+import { useGuildParamSync } from '@/hooks/useGuildParamSync';
 
 const STATUS_TABS = [
   { id: undefined, name: 'Все' },
@@ -16,7 +17,10 @@ const STATUS_TABS = [
 export default function ApplicationsPage() {
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
-  const guildId = user?.guild_id || '';
+  useGuildParamSync();
+  const { guildId: paramGuildId } = useParams<{ guildId: string }>();
+  const guildId = paramGuildId ?? user?.guild_id ?? '';
+  const guildBase = paramGuildId ? `/guilds/${paramGuildId}` : '';
   const canManage = user?.role === 'owner' || user?.role === 'admin';
   // Стафф видит все заявки сервера и фильтры по статусу.
   // Обычный пользователь по-прежнему видит только свою заявку (фильтр на API).
@@ -82,7 +86,7 @@ export default function ApplicationsPage() {
         <h1 className="text-3xl font-bold flex items-center gap-2">
           <ClipboardList size={28} /> Заявки
         </h1>
-        <Link to="/applications/new" className="btn btn-primary flex items-center gap-2">
+        <Link to={`${guildBase}/applications/new`} className="btn btn-primary flex items-center gap-2">
           <Plus size={18} /> Подать заявку
         </Link>
       </div>
@@ -113,7 +117,7 @@ export default function ApplicationsPage() {
         <div className="space-y-3">
           {apps.map((a: any) => (
             <div key={a.id} className="card hover:shadow-lg transition-shadow flex items-center gap-4">
-              <Link to={`/applications/${a.id}`} className="flex-1 min-w-0 flex items-center gap-4">
+              <Link to={`${guildBase}/applications/${a.id}`} className="flex-1 min-w-0 flex items-center gap-4">
                 {a.applicant?.avatar ? (
                   <img src={a.applicant.avatar} alt="" className="w-12 h-12 rounded-full flex-shrink-0" />
                 ) : (

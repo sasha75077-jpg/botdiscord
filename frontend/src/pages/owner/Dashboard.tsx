@@ -182,6 +182,12 @@ export default function OwnerDashboard() {
                 >
                   Повышения →
                 </Link>
+                <Link
+                  to={`/guilds/${guild.guild_id}/applications`}
+                  className="text-sm text-primary-600 dark:text-primary-400 hover:underline"
+                >
+                  Заявки →
+                </Link>
               </div>
               </div>
             ))}

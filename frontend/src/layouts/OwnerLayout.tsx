@@ -10,6 +10,7 @@ import {
   Menu,
   X,
   Megaphone,
+  ClipboardList,
 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -26,6 +27,7 @@ export default function OwnerLayout({ children }: Props) {
     { name: 'Дашборд', href: '/', icon: LayoutDashboard },
     { name: 'Серверы', href: '/guilds', icon: Server },
     { name: 'Витрина', href: '/owner/showcase', icon: Megaphone },
+    { name: 'Заявки', href: '/applications', icon: ClipboardList },
     { name: 'Настройки', href: '/settings', icon: Settings },
   ];
 

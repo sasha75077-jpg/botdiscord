@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/authStore';
 import ApplicationForm from '@/components/ApplicationForm';
@@ -16,7 +17,8 @@ interface AvailableGuild {
 
 export default function NewApplicationPage() {
   const { user, login } = useAuthStore();
-  const [selectedGuildId, setSelectedGuildId] = useState(user?.guild_id || '');
+  const { guildId: paramGuildId } = useParams<{ guildId: string }>();
+  const [selectedGuildId, setSelectedGuildId] = useState(paramGuildId ?? user?.guild_id ?? '');
   const [selectedChannelId, setSelectedChannelId] = useState('');
   const [switching, setSwitching] = useState(false);
 
@@ -147,7 +149,8 @@ export default function NewApplicationPage() {
                 guildId={selectedGuildId}
                 channelId={selectedChannelId || undefined}
                 onSuccess={() => {
-                  setTimeout(() => { window.location.href = href('/applications'); }, 2000);
+                  const back = paramGuildId ? `/guilds/${paramGuildId}/applications` : '/applications';
+                  setTimeout(() => { window.location.href = href(back); }, 2000);
                 }}
               />
             </div>
