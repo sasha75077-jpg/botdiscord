@@ -409,7 +409,7 @@ auth.get('/family-status', async (c) => {
   const discordId = String(payload.discord_id)
 
   const active = await c.env.DB.prepare(
-    'SELECT guild_id FROM guilds WHERE is_active = 1 ORDER BY added_at ASC'
+    'SELECT guild_id FROM guilds WHERE is_active = 1 ORDER BY joined_at ASC'
   ).all<{ guild_id: string }>()
   const settingsRows = await c.env.DB.prepare(
     "SELECT guild_id, setting_value FROM guild_settings WHERE setting_key IN ('family_member_role_ids','first_rank_role_ids')"

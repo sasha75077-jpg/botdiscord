@@ -52,13 +52,18 @@ import AdminLayout from '@/layouts/AdminLayout';
 import UserLayout from '@/layouts/UserLayout';
 
 function App() {
-  const { isAuthenticated, user, login, accessToken } = useAuthStore();
+  const { isAuthenticated, user, login, logout, accessToken } = useAuthStore();
   const [sessionReady, setSessionReady] = useState(false);
   const location = useLocation();
 
   // Discord-пользователь без ролей семьи видит окно заявки сразу после входа.
   const familyGateActive = !!user && user.user_type === 'discord' && user.role === 'user';
-  const { data: familyStatus, isLoading: familyStatusLoading, isError: familyStatusError } = useQuery<FamilyStatus>({
+  const {
+    data: familyStatus,
+    isLoading: familyStatusLoading,
+    isError: familyStatusError,
+    refetch: refetchFamilyStatus,
+  } = useQuery<FamilyStatus>({
     queryKey: ['family-status', user?.discord_id, user?.guild_id],
     queryFn: async () => (await authApi.familyStatus()).data,
     enabled: familyGateActive,
@@ -135,7 +140,20 @@ function App() {
   }
 
   const gateExempt = ['/docs', '/login', '/auth/callback'].includes(location.pathname);
-  if (familyGateActive && !familyStatusError && !gateExempt) {
+  if (familyGateActive && !gateExempt) {
+    // Ошибка проверки НЕ должна открывать дашборд: иначе при любом сбое API
+    // гейт молча пропускает всех, у кого нет роли семьи.
+    if (familyStatusError) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-dark-900 text-gray-200 px-4 text-center">
+          <p>Не удалось проверить роли в Discord. Попробуй ещё раз.</p>
+          <div className="flex gap-3">
+            <button onClick={() => refetchFamilyStatus()} className="btn btn-primary">Повторить</button>
+            <button onClick={logout} className="btn btn-secondary">Выйти</button>
+          </div>
+        </div>
+      );
+    }
     if (familyStatusLoading || !familyStatus) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-dark-900 text-gray-300">
