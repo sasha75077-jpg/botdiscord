@@ -74,7 +74,7 @@ export default function RanksPage() {
     onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка' }),
   });
 
-  const setReq = (kind: 'main' | 'alt', from: number, to: number, field: string, val: number) => {
+  const setReq = (kind: 'main' | 'alt', from: number, to: number, field: string, val: number | boolean) => {
     const list = [...(reqs[kind] || [])];
     const i = list.findIndex((r: any) => r.rank_from === from && r.rank_to === to);
     if (i >= 0) list[i] = { ...list[i], [field]: val };
@@ -193,6 +193,15 @@ export default function RanksPage() {
                         disabled={!canEdit}
                         onChange={(e) => setReq('alt', r.id, next.id, 'tuning_contracts', Number(e.target.value) || 0)}
                         className="input w-20"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-sm">
+                      <span>Нужна смена фамилии</span>
+                      <input
+                        type="checkbox"
+                        checked={!!getReq('alt', r.id, next.id, 'require_surname_change')}
+                        disabled={!canEdit}
+                        onChange={(e) => setReq('alt', r.id, next.id, 'require_surname_change', e.target.checked ? 1 : 0)}
                       />
                     </label>
                   </div>
