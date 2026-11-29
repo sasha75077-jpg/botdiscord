@@ -540,7 +540,7 @@ guilds.get('/:guildId/dashboard', async (c) => {
         // повышений). Раньше считали все approved-контракты, из-за чего прогресс
         // завышался и не совпадал с Discord-панелью.
         const u: any = await c.env.DB.prepare(
-          `SELECT family_total, tuning_total, surname_changed FROM users WHERE guild_id = ? AND discord_id = ?`
+          `SELECT family_total, tuning_total FROM users WHERE guild_id = ? AND discord_id = ?`
         ).bind(guildId, discordId).first()
         const famCount: any = await c.env.DB.prepare(
           `SELECT COUNT(*) as c FROM contracts WHERE guild_id = ? AND discord_id = ?
@@ -558,8 +558,8 @@ guilds.get('/:guildId/dashboard', async (c) => {
           'SELECT family_contracts, admin_only FROM rank_requirements_main WHERE rank_from = ? AND rank_to = ?'
         ).bind(myRankId, next.id).first<{ family_contracts: number; admin_only: number }>()
         const reqAlt = await c.env.DB.prepare(
-          'SELECT family_contracts, tuning_contracts, require_surname_change, admin_only FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
-        ).bind(myRankId, next.id).first<{ family_contracts: number; tuning_contracts: number; require_surname_change: number; admin_only: number }>()
+          'SELECT family_contracts, tuning_contracts, admin_only FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
+        ).bind(myRankId, next.id).first<{ family_contracts: number; tuning_contracts: number; admin_only: number }>()
         const adminOnly = !!Number(reqMain?.admin_only || 0) || !!Number(reqAlt?.admin_only || 0) ||
           [reqMain?.family_contracts, reqAlt?.family_contracts, reqAlt?.tuning_contracts]
             .some((v) => Number(v || 0) > 1_000_000)
@@ -571,8 +571,6 @@ guilds.get('/:guildId/dashboard', async (c) => {
           personal_done: per?.c || 0,
           personal_need: reqOrNull(reqAlt?.tuning_contracts),
           alt_family_need: reqOrNull(reqAlt?.family_contracts),
-          surname_required: !!Number(reqAlt?.require_surname_change || 0),
-          surname_changed: !!Number(u?.surname_changed || 0),
         }
       }
     }
@@ -712,7 +710,7 @@ guilds.get('/:guildId/leaderboard', async (c) => {
   ).bind(guildId).all()
   const rankRows = ranks.results as Array<{ id: number; name: string; role_id: string; sort_order: number }>
   const reqMain = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts, admin_only FROM rank_requirements_main').all()
-  const reqAlt = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change, admin_only FROM rank_requirements_alt').all()
+  const reqAlt = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts, tuning_contracts, admin_only FROM rank_requirements_alt').all()
   const mainMap: Record<string, number> = {}
   const mainAdmin: Record<string, boolean> = {}
   for (const r of reqMain.results as Array<{ rank_from: number; rank_to: number; family_contracts: number; admin_only: number }>) {
@@ -720,13 +718,13 @@ guilds.get('/:guildId/leaderboard', async (c) => {
     mainMap[key] = r.family_contracts
     mainAdmin[key] = !!Number(r.admin_only || 0)
   }
-  const altMap: Record<string, { family_contracts: number; tuning_contracts: number; require_surname_change: number; admin_only: number }> = {}
-  for (const r of reqAlt.results as Array<{ rank_from: number; rank_to: number; family_contracts: number; tuning_contracts: number; require_surname_change: number; admin_only: number }>) {
+  const altMap: Record<string, { family_contracts: number; tuning_contracts: number; admin_only: number }> = {}
+  for (const r of reqAlt.results as Array<{ rank_from: number; rank_to: number; family_contracts: number; tuning_contracts: number; admin_only: number }>) {
     altMap[`${r.rank_from}->${r.rank_to}`] = r
   }
 
   const syncedTotals = await c.env.DB.prepare(
-    `SELECT discord_id, family_total, tuning_total, surname_changed FROM users WHERE guild_id = ?`
+    `SELECT discord_id, family_total, tuning_total FROM users WHERE guild_id = ?`
   ).bind(guildId).all()
   const famCounts = await c.env.DB.prepare(
     `SELECT discord_id, COUNT(*) as c FROM contracts WHERE guild_id = ? AND status = 'approved'
@@ -741,12 +739,10 @@ guilds.get('/:guildId/leaderboard', async (c) => {
   const famMap: Record<string, number> = {}
   for (const r of famCounts.results as Array<{ discord_id: string; c: number }>) famMap[r.discord_id] = r.c
   const perMap: Record<string, number> = {}
-  const surnameMap: Record<string, boolean> = {}
   for (const r of perCounts.results as Array<{ discord_id: string; c: number }>) perMap[r.discord_id] = r.c
-  for (const r of syncedTotals.results as Array<{ discord_id: string; family_total: number; tuning_total: number; surname_changed: number }>) {
+  for (const r of syncedTotals.results as Array<{ discord_id: string; family_total: number; tuning_total: number }>) {
     famMap[r.discord_id] = Number(r.family_total || 0)
     perMap[r.discord_id] = Number(r.tuning_total || 0)
-    surnameMap[r.discord_id] = !!Number(r.surname_changed || 0)
   }
 
   const sorted = [...rankRows].sort((a, b) => a.sort_order - b.sort_order)
@@ -758,8 +754,8 @@ guilds.get('/:guildId/leaderboard', async (c) => {
       }
     }
     let next: typeof rankRows[0] | null = null
-    let need: { family: number | null; altFamily: number | null; personal: number | null; surname: boolean; adminOnly: boolean } = {
-      family: null, altFamily: null, personal: null, surname: false, adminOnly: false,
+    let need: { family: number | null; altFamily: number | null; personal: number | null; adminOnly: boolean } = {
+      family: null, altFamily: null, personal: null, adminOnly: false,
     }
     if (best) {
       const idx = sorted.findIndex((r) => r.id === best!.id)
@@ -771,7 +767,6 @@ guilds.get('/:guildId/leaderboard', async (c) => {
           family: reqOrNull(mainMap[`${best.id}->${nx.id}`]),
           altFamily: reqOrNull(alt?.family_contracts),
           personal: reqOrNull(alt?.tuning_contracts),
-          surname: !!Number(alt?.require_surname_change || 0),
           adminOnly: !!mainAdmin[`${best.id}->${nx.id}`] || !!Number(alt?.admin_only || 0) ||
             [
               mainMap[`${best.id}->${nx.id}`], alt?.family_contracts, alt?.tuning_contracts,
@@ -794,8 +789,6 @@ guilds.get('/:guildId/leaderboard', async (c) => {
       alt_family_need: need.altFamily,
       personal_done: perMap[m.user.id] || 0,
       personal_need: need.personal,
-      surname_required: need.surname,
-      surname_changed: !!surnameMap[m.user.id],
     }
   })
   board.sort((a, b) => b.rank_order - a.rank_order || b.family_done - a.family_done)

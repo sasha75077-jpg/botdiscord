@@ -169,11 +169,6 @@ export default function ProfilePage() {
                     <Bar done={progress.family_done} need={progress.alt_family_need} />
                     <p className="text-xs text-gray-500 mt-1">Личные</p>
                     <Bar done={progress.personal_done} need={progress.personal_need} />
-                    {progress.surname_required && (
-                      <p className="text-xs text-gray-500 mt-1">
-                        Смена фамилии: {progress.surname_changed ? 'выполнена' : 'требуется'}
-                      </p>
-                    )}
                   </div>
                 </div>
                 )}

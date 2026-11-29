@@ -71,8 +71,7 @@ export default function PromotionsPage() {
     if (!p || !p.next_rank_id) return false;
     if (kind === 'main') return Number(p.family_have || 0) >= Number(p.family_need ?? Infinity);
     return Number(p.family_have || 0) >= Number(p.alt_family_need ?? Infinity)
-      && Number(p.personal_have || 0) >= Number(p.personal_need ?? Infinity)
-      && (!p.surname_required || !!p.surname_changed);
+      && Number(p.personal_have || 0) >= Number(p.personal_need ?? Infinity);
   };
 
   return (
@@ -114,9 +113,6 @@ export default function PromotionsPage() {
               <p className="text-xs text-gray-500">Семейных поменьше; личные: тюнинг, курьер еды</p>
               <p className="font-semibold">Семейные: {p.family_have} / {p.alt_family_need ?? '—'}</p>
               <p className="font-semibold">Личные: {p.personal_have} / {p.personal_need ?? '—'}</p>
-              {p.surname_required && (
-                <p className="text-xs">Смена фамилии: {p.surname_changed ? 'выполнена' : 'требуется'}</p>
-              )}
             </div>
           </div>
           {p.admin_only ? (

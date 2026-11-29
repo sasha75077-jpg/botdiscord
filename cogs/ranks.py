@@ -20,7 +20,7 @@ async def build_ranks_embed(guild_id: str) -> discord.Embed:
                      "FROM rank_requirements_main", ())}
     alt_reqs = {f"{r['rank_from']}->{r['rank_to']}": r
                 for r in await fetch_all(
-                    "SELECT rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change, admin_only "
+                    "SELECT rank_from, rank_to, family_contracts, tuning_contracts, admin_only "
                     "FROM rank_requirements_alt", ())}
 
     embed = discord.Embed(
@@ -53,8 +53,6 @@ async def build_ranks_embed(guild_id: str) -> discord.Embed:
                         f"Альт: семейных {a['family_contracts']}, личных {a['tuning_contracts']} "
                         "(тюнинг, курьер)"
                     )
-                    if int(a.get("require_surname_change") or 0):
-                        lines.append("Альт: нужна смена фамилии")
         embed.add_field(name=f"{i + 1}. {r['name']}", value="\n".join(lines), inline=False)
     if not ranks:
         embed.description = "Лестница рангов пуста — настрой на сайте (Ранги)."
@@ -158,7 +156,7 @@ async def get_main_req(guild_id: str, rank_from: int, rank_to: int):
 async def get_alt_req(guild_id: str, rank_from: int, rank_to: int):
     """Получить требования альтернативной системы повышения"""
     return await fetch_one(
-        "SELECT family_contracts, tuning_contracts, require_surname_change, admin_only FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?",
+        "SELECT family_contracts, tuning_contracts, admin_only FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?",
         (rank_from, rank_to),
     )
 
@@ -185,8 +183,6 @@ async def promotion_status(discord_id: str, guild_id: str, system_type: str):
 
     fam = int(u["family_total"] or 0)
     tun = int(u["tuning_total"] or 0)
-    surname_changed = int(u["surname_changed"] or 0)
-
     if system_type == SYSTEM_MAIN:
         req = await get_main_req(guild_id, u["current_rank_id"], nxt["rank_id"])
         need_fam = int(req["family_contracts"]) if req else 0
@@ -213,8 +209,6 @@ async def promotion_status(discord_id: str, guild_id: str, system_type: str):
         req = await get_alt_req(guild_id, u["current_rank_id"], nxt["rank_id"])
         need_fam = int(req["family_contracts"]) if req else 0
         need_tun = int(req["tuning_contracts"]) if req else 0
-        need_name = int(req["require_surname_change"]) if req else 0
-
         if int((req or {}).get("admin_only") or 0) or any(_admin_only_req(v) for v in (need_fam, need_tun)):
             return {
                 "ok": False,
@@ -222,7 +216,7 @@ async def promotion_status(discord_id: str, guild_id: str, system_type: str):
                 "data": None,
             }
 
-        ok = (fam >= need_fam) and (tun >= need_tun) and ((not need_name) or surname_changed == 1)
+        ok = (fam >= need_fam) and (tun >= need_tun)
         return {
             "ok": ok,
             "msg": "",
@@ -234,8 +228,6 @@ async def promotion_status(discord_id: str, guild_id: str, system_type: str):
                 "family_need": need_fam,
                 "tuning_have": tun,
                 "tuning_need": need_tun,
-                "surname_required": bool(need_name),
-                "surname_changed": bool(surname_changed),
             },
         }
 

@@ -419,7 +419,6 @@ async def build_profile_embed(user_id: str, guild_id: str | None = None) -> disc
         """
         SELECT
             u.discord_id,
-            u.surname_changed,
             u.family_total,
             u.tuning_total,
             u.static,
@@ -931,12 +930,11 @@ class PromoSubmitView(View):
         to_name = rep["to_rank_name"] or "?"
     
         u = await fetch_one(
-            "SELECT family_total, tuning_total, surname_changed FROM users WHERE discord_id = ? AND (? IS NULL OR guild_id = ?)",
+            "SELECT family_total, tuning_total FROM users WHERE discord_id = ? AND (? IS NULL OR guild_id = ?)",
             (user_id, rep.get("guild_id"), rep.get("guild_id")),
         )
         fam = int(u["family_total"] or 0) if u else 0
         tun = int(u["tuning_total"] or 0) if u else 0
-        sur = bool(int(u["surname_changed"] or 0)) if u else False
 
         system_type = (rep["system_type"] or "").lower()
         sys_name = "Основная" if system_type == "main" else "Альтернативная"
@@ -1013,12 +1011,11 @@ class PromoSubmitView(View):
         sys_name = "Основная" if system_type == SYSTEM_MAIN else "Альтернативная"
 
         u = await fetch_one(
-            "SELECT family_total, tuning_total, surname_changed FROM users WHERE discord_id = ? AND (? IS NULL OR guild_id = ?)",
+            "SELECT family_total, tuning_total FROM users WHERE discord_id = ? AND (? IS NULL OR guild_id = ?)",
             (user_id, rep.get("guild_id"), rep.get("guild_id")),
         )
         fam = int(u["family_total"] or 0) if u else 0
         tun = int(u["tuning_total"] or 0) if u else 0
-        sur = bool(int(u["surname_changed"] or 0)) if u else False
 
         status = (rep["status"] or "NEW").upper()
         taken_by = rep["taken_by"]

@@ -44,11 +44,24 @@ export default function RanksPage() {
     queryClient.invalidateQueries({ queryKey: ['requirements', guildId] });
   };
 
+  // Привязка роли автоматически подставляет название ранга из Discord-роли,
+  // чтобы «Newbie» и т.п. совпадали с ролью на сервере.
   const bind = useMutation({
-    mutationFn: ({ id, role_id }: { id: number; role_id: string }) =>
-      ranksApi.update(guildId, id, { role_id: role_id || null }),
+    mutationFn: ({ id, role_id }: { id: number; role_id: string }) => {
+      const selected = roles.find((ro: any) => String(ro.id) === role_id)
+      return ranksApi.update(guildId, id, {
+        role_id: role_id || null,
+        ...(selected?.name ? { name: selected.name } : {}),
+      })
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['ranks', guildId] }),
     onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка' }),
+  });
+  const rename = useMutation({
+    mutationFn: ({ id, name }: { id: number; name: string }) =>
+      ranksApi.update(guildId, id, { name }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['ranks', guildId] }),
+    onError: (e: any) => setMsg({ ok: false, text: e.response?.data?.error || 'Ошибка переименования' }),
   });
   const create = useMutation({
     mutationFn: () =>
@@ -131,7 +144,23 @@ export default function RanksPage() {
           {ranks.map((r: any, i: number) => (
             <div key={r.id} className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-dark-700 rounded-lg">
               <span className="font-bold text-gray-400 w-6">{i + 1}</span>
-              <p className="font-semibold flex-1">{r.name}</p>
+              {canEdit ? (
+                <input
+                  key={`${r.id}-${r.name}`}
+                  defaultValue={r.name}
+                  aria-label={`Название ранга ${r.name}`}
+                  className="input flex-1 font-semibold"
+                  onBlur={(e) => {
+                    const nextName = e.target.value.trim();
+                    if (nextName && nextName !== r.name) rename.mutate({ id: r.id, name: nextName });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                  }}
+                />
+              ) : (
+                <p className="font-semibold flex-1">{r.name}</p>
+              )}
               {canEdit ? (
                 <select
                   value={r.role_id || ''}
@@ -221,15 +250,6 @@ export default function RanksPage() {
                         disabled={!canEdit}
                         onChange={(e) => setReq('alt', r.id, next.id, 'tuning_contracts', Number(e.target.value) || 0)}
                         className="input w-20"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between gap-2 text-sm">
-                      <span>Нужна смена фамилии</span>
-                      <input
-                        type="checkbox"
-                        checked={!!getReq('alt', r.id, next.id, 'require_surname_change')}
-                        disabled={!canEdit}
-                        onChange={(e) => setReq('alt', r.id, next.id, 'require_surname_change', e.target.checked ? 1 : 0)}
                       />
                     </label>
                   </div>

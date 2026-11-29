@@ -75,14 +75,13 @@ async function currentRank(env: Env, guildId: string, discordId: string): Promis
 
 async function userTotals(env: Env, guildId: string, discordId: string) {
   const u: any = await env.DB.prepare(
-    `SELECT current_rank_id, family_total, tuning_total, surname_changed
+    `SELECT current_rank_id, family_total, tuning_total
      FROM users WHERE guild_id = ? AND discord_id = ?`
   ).bind(guildId, discordId).first()
   return {
     current_rank_id: u?.current_rank_id ?? null,
     family_total: Number(u?.family_total || 0),
     tuning_total: Number(u?.tuning_total || 0),
-    surname_changed: Number(u?.surname_changed || 0),
   }
 }
 
@@ -109,7 +108,7 @@ async function progress(env: Env, guildId: string, discordId: string) {
     'SELECT family_contracts, admin_only FROM rank_requirements_main WHERE rank_from = ? AND rank_to = ?'
   ).bind(cur!.id, next.id).first() : null
   const altReq: any = next ? await env.DB.prepare(
-    'SELECT family_contracts, tuning_contracts, require_surname_change, admin_only FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
+    'SELECT family_contracts, tuning_contracts, admin_only FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
   ).bind(cur!.id, next.id).first() : null
   const adminOnly = !!Number(mainReq?.admin_only || 0) || !!Number(altReq?.admin_only || 0) ||
     isAdminOnly(mainReq?.family_contracts) ||
@@ -126,8 +125,6 @@ async function progress(env: Env, guildId: string, discordId: string) {
     personal_have: totals.tuning_total,
     personal_need: adminOnly ? null : reqOrNull(altReq?.tuning_contracts),
     alt_family_need: adminOnly ? null : reqOrNull(altReq?.family_contracts),
-    surname_required: !!Number(altReq?.require_surname_change || 0),
-    surname_changed: !!totals.surname_changed,
   }
 }
 
@@ -322,8 +319,8 @@ promos.post('/:guildId/promotion-reports', async (c) => {
   if (active) return c.json({ error: 'У тебя уже есть отчёт на рассмотрении.' }, 409)
 
   await c.env.DB.prepare(
-    `INSERT INTO users (discord_id, guild_id, family_total, tuning_total, surname_changed)
-     VALUES (?, ?, 0, 0, 0) ON CONFLICT(discord_id, guild_id) DO NOTHING`
+    `INSERT INTO users (discord_id, guild_id, family_total, tuning_total)
+     VALUES (?, ?, 0, 0) ON CONFLICT(discord_id, guild_id) DO NOTHING`
   ).bind(discordId, guildId).run()
 
   const p = await progress(c.env, guildId, discordId)
@@ -335,8 +332,7 @@ promos.post('/:guildId/promotion-reports', async (c) => {
   }
   const needFamily = system === 'main' ? Number(p.family_need || 0) : Number(p.alt_family_need || 0)
   const needPersonal = system === 'alt' ? Number(p.personal_need || 0) : 0
-  const ok = p.family_have >= needFamily && p.personal_have >= needPersonal &&
-    (!p.surname_required || p.surname_changed)
+  const ok = p.family_have >= needFamily && p.personal_have >= needPersonal
   if (!ok) {
     return c.json({
       error: 'Недостаточно контрактов/условий для подачи.',
