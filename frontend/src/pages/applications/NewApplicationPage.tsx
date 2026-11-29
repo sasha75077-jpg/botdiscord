@@ -15,7 +15,7 @@ interface AvailableGuild {
   family_channel_ids: string[];
 }
 
-export default function NewApplicationPage() {
+export default function NewApplicationPage({ embedded = false }: { embedded?: boolean }) {
   const { user, login } = useAuthStore();
   const { guildId: paramGuildId } = useParams<{ guildId: string }>();
   const [selectedGuildId, setSelectedGuildId] = useState(paramGuildId ?? user?.guild_id ?? '');
@@ -149,6 +149,7 @@ export default function NewApplicationPage() {
                 guildId={selectedGuildId}
                 channelId={selectedChannelId || undefined}
                 onSuccess={() => {
+                  if (embedded) return;
                   const back = paramGuildId ? `/guilds/${paramGuildId}/applications` : '/applications';
                   setTimeout(() => { window.location.href = href(back); }, 2000);
                 }}

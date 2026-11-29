@@ -92,7 +92,7 @@ export default function FamilyGatePage({ status }: { status: FamilyStatus }) {
               </p>
             </div>
             <div className="card p-4">
-              <NewApplicationPage />
+              <NewApplicationPage embedded />
             </div>
           </>
         )}
