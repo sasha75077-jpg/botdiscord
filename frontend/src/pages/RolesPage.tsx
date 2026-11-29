@@ -70,8 +70,11 @@ export default function RolesPage() {
   const queryClient = useQueryClient();
   // Глубокая ссылка на чужой сервер → переключение сессии (см. хук).
   useGuildParamSync();
-  const guildId = paramGuildId ?? user?.guild_id;
   const isOwner = user?.role === 'owner';
+  // Обычный админ берёт гильдию из JWT: пока сессия не переключена,
+  // параметр URL мог бы отправить запрос со старым токеном → 403.
+  // Owner читает любые серверы, поэтому для него URL — источник гильдии.
+  const guildId = isOwner ? (paramGuildId ?? user?.guild_id) : user?.guild_id;
 
   const [adminIds, setAdminIds] = useState<string[]>([]);
   const [recruitIds, setRecruitIds] = useState<string[]>([]);
@@ -110,7 +113,8 @@ export default function RolesPage() {
     queryKey: ['discord-members', guildId],
     queryFn: async () => (await guildsApi.discordMembers(guildId!)).data.members as DiscordMember[],
     enabled: !!guildId && (isOwner || user?.role === 'admin'),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
   const { data: logs } = useQuery({
     queryKey: ['bot-logs', guildId],

@@ -385,12 +385,9 @@ guilds.get('/:guildId/dashboard', async (c) => {
       const prow = await c.env.DB.prepare(
         "SELECT discord_id, role FROM permissions WHERE guild_id = ? AND role IN ('admin','recruiter')"
       ).bind(guildId).all()
-      const now = new Date()
-      const day = (now.getUTCDay() + 6) % 7
-      const mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - day))
-      const sun = new Date(mon.getTime() + 6 * 86400000)
-      const ws = mon.toISOString().slice(0, 10)
-      const we = sun.toISOString().slice(0, 10)
+      const activeWeek = activeBonusWeek()
+      const ws = activeWeek.week_start
+      const we = activeWeek.week_end
       const prices = await c.env.DB.prepare('SELECT item_key, price FROM prices').all()
       const pmap: Record<string, number> = {}
       for (const pr of prices.results as Array<{ item_key: string; price: number }>) {

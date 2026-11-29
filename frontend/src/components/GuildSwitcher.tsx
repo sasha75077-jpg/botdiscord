@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { authApi, guildsApi } from '@/lib/api';
+import { guildsApi } from '@/lib/api';
+import { useGuildSwitch } from '@/hooks/useGuildSwitch';
 import { useAuthStore } from '@/store/authStore';
 
 interface Guild {
@@ -10,7 +11,8 @@ interface Guild {
 }
 
 export default function GuildSwitcher() {
-  const { user, login } = useAuthStore();
+  const { user } = useAuthStore();
+  const switchGuild = useGuildSwitch();
   const navigate = useNavigate();
   const [switching, setSwitching] = useState(false);
 
@@ -29,11 +31,7 @@ export default function GuildSwitcher() {
 
     setSwitching(true);
     try {
-      const { data } = await authApi.switchGuild(gid);
-      localStorage.setItem('access_token', data.access_token);
-      localStorage.setItem('refresh_token', data.refresh_token);
-      const me = await authApi.getCurrentUser();
-      login(data.access_token, data.refresh_token, me.data);
+      await switchGuild(gid);
       navigate('/');
     } catch (err) {
       console.error('Guild switch error:', err);

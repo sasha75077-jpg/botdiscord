@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { guildsApi, permissionsApi } from '@/lib/api';
+import { guildsApi, permissionsApi, asArray } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { useGuildParamSync } from '@/hooks/useGuildParamSync';
 import {
@@ -71,6 +71,8 @@ export default function AdminDashboard() {
       }
     },
     enabled: !!guildId,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   // Получить права доступа
@@ -82,6 +84,24 @@ export default function AdminDashboard() {
       return data;
     },
     enabled: !!guildId,
+  });
+
+  // Базовый доступ не хранится в permissions как роль 'user' — он даётся
+  // обладателям роли FAMQ. Берём их из /family, чтобы счётчик не был нулевым.
+  const { data: family } = useQuery({
+    queryKey: ['family', guildId],
+    queryFn: async () => {
+      if (!guildId) return null;
+      try {
+        const { data } = await guildsApi.family(guildId);
+        return data;
+      } catch {
+        return null;
+      }
+    },
+    enabled: !!guildId,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   if (guildLoading || settingsLoading || modulesLoading || permissionsLoading) {
@@ -107,9 +127,22 @@ export default function AdminDashboard() {
   }
 
   // Подсчет ролей
-  const adminCount = permissions?.permissions?.filter((p: any) => p.role === 'admin').length || 0;
-  const recruiterCount = permissions?.permissions?.filter((p: any) => p.role === 'recruiter').length || 0;
-  const userCount = permissions?.permissions?.filter((p: any) => p.role === 'user').length || 0;
+  const perms: any[] = asArray(permissions?.permissions);
+  const elevatedIds = new Set(
+    perms.filter((p: any) => ['owner', 'admin', 'recruiter'].includes(p.role))
+      .map((p: any) => String(p.discord_id)),
+  );
+  const explicitUsers = new Set(
+    perms.filter((p: any) => p.role === 'user').map((p: any) => String(p.discord_id)),
+  );
+  const familyIds = new Set(
+    asArray((family as any)?.members).map((m: any) => String(m.discord_id)),
+  );
+  const adminCount = perms.filter((p: any) => p.role === 'admin').length;
+  const recruiterCount = perms.filter((p: any) => p.role === 'recruiter').length;
+  // Базовый доступ = 역할 FAMQ + явные роль 'user', минус Elevated.
+  const userCount = new Set([...familyIds, ...explicitUsers]
+    .filter((id) => id && !elevatedIds.has(id))).size;
 
   return (
     <div className="space-y-6">

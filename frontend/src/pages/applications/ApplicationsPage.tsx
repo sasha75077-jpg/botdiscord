@@ -6,17 +6,26 @@ import { useAuthStore } from '@/store/authStore';
 import { ClipboardList, Plus, Trash2, Save } from 'lucide-react';
 import { DEFAULT_QUESTIONS, type Question } from '@/components/ApplicationForm';
 
+const STATUS_TABS = [
+  { id: undefined, name: 'Все' },
+  { id: 'pending', name: 'Ожидают' },
+  { id: 'approved', name: 'Принятые' },
+  { id: 'rejected', name: 'Отклоненные' },
+];
+
 export default function ApplicationsPage() {
   const { user } = useAuthStore();
   const queryClient = useQueryClient();
   const guildId = user?.guild_id || '';
   const canManage = user?.role === 'owner' || user?.role === 'admin';
+  // Стафф видит все заявки сервера и фильтры по статусу.
+  // Обычный пользователь по-прежнему видит только свою заявку (фильтр на API).
+  const canViewAll = user?.role === 'owner' || user?.role === 'admin' || user?.role === 'recruiter';
+  const [tab, setTab] = useState<string | undefined>(undefined);
 
-  // Обычный пользователь видит только свою заявку и её чат (фильтр на API),
-  // администратор — все заявки сервера. Других вкладок статуса больше нет.
   const { data, isLoading } = useQuery({
-    queryKey: ['applications', guildId],
-    queryFn: async () => (await applicationsApi.list(guildId)).data,
+    queryKey: ['applications', guildId, tab],
+    queryFn: async () => (await applicationsApi.list(guildId, tab)).data,
     enabled: !!guildId,
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -77,6 +86,24 @@ export default function ApplicationsPage() {
           <Plus size={18} /> Подать заявку
         </Link>
       </div>
+
+      {canViewAll && (
+        <div className="flex gap-2 flex-wrap">
+          {STATUS_TABS.map((t) => (
+            <button
+              key={t.name}
+              onClick={() => setTab(t.id)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium ${
+                tab === t.id
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-gray-100 dark:bg-dark-700 text-gray-700 dark:text-gray-300'
+              }`}
+            >
+              {t.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       {isLoading ? (
         <p className="text-gray-500">Загрузка...</p>

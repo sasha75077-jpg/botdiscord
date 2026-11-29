@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
-import { authApi } from '@/lib/api';
+import { useGuildSwitch } from '@/hooks/useGuildSwitch';
 import { useAuthStore } from '@/store/authStore';
 
 /**
@@ -19,10 +18,10 @@ import { useAuthStore } from '@/store/authStore';
  * токене нет, поэтому условие ниже и так его пропускает).
  */
 export function useGuildParamSync() {
-  const { user, login } = useAuthStore();
+  const { user } = useAuthStore();
   const { guildId: paramGuildId } = useParams<{ guildId: string }>();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const switchGuild = useGuildSwitch();
 
   useEffect(() => {
     if (!paramGuildId || !user?.guild_id || paramGuildId === user.guild_id) return;
@@ -31,22 +30,7 @@ export function useGuildParamSync() {
     let cancelled = false;
     (async () => {
       try {
-        const { data } = await authApi.switchGuild(paramGuildId);
-        localStorage.setItem('access_token', data.access_token);
-        localStorage.setItem('refresh_token', data.refresh_token);
-        const me = await authApi.getCurrentUser();
-        if (cancelled) return;
-        login(data.access_token, data.refresh_token, me.data);
-        // Дать React перерендериться с новым store ДО refetch — иначе
-        // инвалидация дёргает активные запросы со старым guild_id → 403.
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        if (cancelled) return;
-        // Инвалидируем ТОЛЬКО кэш новой гильдии. Общий invalidateQueries()
-        // перезапрашивал и ключи старой гильдии (уже не активные, но с
-        //razil-tonenым Authorization) и давал пачку 403 в консоли.
-        await queryClient.invalidateQueries({
-          predicate: (query) => JSON.stringify(query.queryKey).includes(paramGuildId),
-        });
+        await switchGuild(paramGuildId);
       } catch {
         // Нет доступа к серверу из ссылки — уходим на свою главную.
         if (!cancelled) navigate('/', { replace: true });

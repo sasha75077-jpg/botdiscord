@@ -64,10 +64,14 @@ function reportWeek(r: any): { week_start: string; week_end: string } {
   return { week_start: start, week_end: end }
 }
 
+// Та же неделя, что и в дашборде: понедельник 07:00 МСК — граница блокировки.
 function currentWeek(): { week_start: string; week_end: string } {
-  const now = new Date()
-  const day = (now.getUTCDay() + 6) % 7
-  const mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - day))
+  const shifted = new Date(Date.now() + 3 * 3600000)
+  let day = (shifted.getUTCDay() + 6) % 7
+  if (day === 0 && shifted.getUTCHours() < 7) day = 7
+  const mon = new Date(Date.UTC(
+    shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate() - day
+  ))
   const sun = new Date(mon.getTime() + 6 * 86400000)
   return { week_start: mon.toISOString().slice(0, 10), week_end: sun.toISOString().slice(0, 10) }
 }
