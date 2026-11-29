@@ -626,6 +626,12 @@ contracts.delete('/:guildId/contracts/:contractId', async (c) => {
     `UPDATE contracts SET deleted_at = CURRENT_TIMESTAMP, delete_reason = ?, updated_at = CURRENT_TIMESTAMP
      WHERE guild_id = ? AND id = ?`
   ).bind(reason.slice(0, 1000), guildId, contractId).run()
+  // Удалённый контракт больше не считается в повышение — убираем его
+  // и из списка засчитанных контрактов на сайте.
+  await c.env.DB.prepare(
+    `UPDATE promotion_credits SET voided = 1, voided_reason = ?
+     WHERE guild_id = ? AND contract_id = ? AND COALESCE(voided, 0) = 0`
+  ).bind(`Контракт удалён: ${reason}`.slice(0, 1000), guildId, contractId).run()
 
   const actor = actorLabel(who)
   await writeActionLog(c.env, guildId, {

@@ -392,6 +392,11 @@ async def void_contract_by_id(contract_id: int, moderator_id: int, reason: str) 
             voided_at=datetime('now')
         WHERE id=? AND COALESCE(voided,0)=0
     """, (str(moderator_id), reason, contract_id))
+    # Списанный контракт больше не должен идти в повышение.
+    try:
+        await void_promo_credits_by_contract(contract_id, moderator_id, reason)
+    except Exception as e:
+        print(f"[promo-credits] void warn {contract_id}: {e}")
     return True
 
 

@@ -944,6 +944,14 @@ async def _mirror_site_contract(bot, guild_id: str, r: dict):
                         await msg.delete()
             except Exception as e:
                 print(f"[contracts-log] delete discord msg warn: {e}")
+            # Засчитанные в повышение контракты тоже аннулируем.
+            try:
+                from cogs.admin_panel import void_promo_credits_by_contract
+                await void_promo_credits_by_contract(
+                    int(local["id"]), 0,
+                    str(r.get("delete_reason") or "Контракт удалён на сайте"))
+            except Exception as e:
+                print(f"[contracts-poll] void promo credits warn {site_id}: {e}")
             await execute("DELETE FROM contracts WHERE id = ?", (local["id"],))
             print(f"[contracts-poll] deleted site contract {site_id}: {r.get('delete_reason')}")
         return
