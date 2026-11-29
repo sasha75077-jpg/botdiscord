@@ -223,28 +223,29 @@ class ContractSetupView(discord.ui.View):
 
 
 class ScreenshotDoneView(discord.ui.View):
-    def __init__(self, cog: "ContractSubmit", user_id: int):
+    def __init__(self, cog: "ContractSubmit", user_id: int, dm_message_id: int | None = None):
         super().__init__(timeout=SESSION_TTL)
         self.cog = cog
         self.user_id = user_id
+        self.dm_message_id = dm_message_id
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.user_id:
-            return False
-        return True
+        return interaction.user.id == self.user_id
 
     @discord.ui.button(label="✅ Готово, отправить", style=discord.ButtonStyle.success,
                        custom_id="contract_screens_done")
     async def done(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog.finish_session(interaction, send=True)
+        await self.cog.finish_session(interaction, send=True, dm_message_id=self.dm_message_id)
 
     @discord.ui.button(label="Отмена", style=discord.ButtonStyle.danger,
                        custom_id="contract_screens_cancel")
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.cog.finish_session(interaction, send=False)
+        await self.cog.finish_session(interaction, send=False, dm_message_id=self.dm_message_id)
 
     async def on_timeout(self):
-        self.cog.sessions.pop(self.user_id, None)
+        session = self.cog.sessions.get(self.user_id)
+        if session and session.get("dm_message_id") == self.dm_message_id:
+            self.cog.sessions.pop(self.user_id, None)
 
 
 class ContractModal(discord.ui.Modal):
@@ -423,6 +424,7 @@ class ContractSubmit(commands.Cog):
                 ),
                 color=0x3498DB,
             ), view=view)
+            view.dm_message_id = msg.id
             session["dm_message_id"] = msg.id
         except Exception as e:
             return await interaction.followup.send(
@@ -460,7 +462,12 @@ class ContractSubmit(commands.Cog):
             await message.reply(
                 f"✅ Добавлено скриншотов: {len(session['attachments'])}/{session['limit']}.")
 
-    async def finish_session(self, interaction: discord.Interaction, send: bool):
+    async def finish_session(self, interaction: discord.Interaction, send: bool,
+                             dm_message_id: int | None = None):
+        current = self.sessions.get(interaction.user.id)
+        if current and dm_message_id is not None and current.get("dm_message_id") != dm_message_id:
+            return await interaction.response.send_message(
+                "❌ Эта отправка уже закрыта. Запусти `/контракт` заново.", ephemeral=True)
         session = self.sessions.pop(interaction.user.id, None)
         if not session or time.time() - session["created"] > SESSION_TTL:
             try:
