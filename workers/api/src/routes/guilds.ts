@@ -529,10 +529,10 @@ guilds.get('/:guildId/dashboard', async (c) => {
       const next = sorted[idx + 1]
       if (next) {
         // Источник истины — счётчики из bot.db (daily-антидубль и вычеты после
-        // повышений). Раньше считали все approved-контракты, из-за чего进度
+        // повышений). Раньше считали все approved-контракты, из-за чего прогресс
         // завышался и не совпадал с Discord-панелью.
         const u: any = await c.env.DB.prepare(
-          `SELECT family_total, tuning_total FROM users WHERE guild_id = ? AND discord_id = ?`
+          `SELECT family_total, tuning_total, surname_changed FROM users WHERE guild_id = ? AND discord_id = ?`
         ).bind(guildId, discordId).first()
         const famCount: any = await c.env.DB.prepare(
           `SELECT COUNT(*) as c FROM contracts WHERE guild_id = ? AND discord_id = ?
@@ -550,8 +550,8 @@ guilds.get('/:guildId/dashboard', async (c) => {
           'SELECT family_contracts FROM rank_requirements_main WHERE rank_from = ? AND rank_to = ?'
         ).bind(myRankId, next.id).first<{ family_contracts: number }>()
         const reqAlt = await c.env.DB.prepare(
-          'SELECT family_contracts, tuning_contracts FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
-        ).bind(myRankId, next.id).first<{ family_contracts: number; tuning_contracts: number }>()
+          'SELECT family_contracts, tuning_contracts, require_surname_change FROM rank_requirements_alt WHERE rank_from = ? AND rank_to = ?'
+        ).bind(myRankId, next.id).first<{ family_contracts: number; tuning_contracts: number; require_surname_change: number }>()
         progress = {
           next_rank: next.name,
           family_done: fam?.c || 0,
@@ -559,6 +559,8 @@ guilds.get('/:guildId/dashboard', async (c) => {
           personal_done: per?.c || 0,
           personal_need: reqAlt?.tuning_contracts ?? null,
           alt_family_need: reqAlt?.family_contracts ?? null,
+          surname_required: !!Number(reqAlt?.require_surname_change || 0),
+          surname_changed: !!Number(u?.surname_changed || 0),
         }
       }
     }
@@ -698,18 +700,18 @@ guilds.get('/:guildId/leaderboard', async (c) => {
   ).bind(guildId).all()
   const rankRows = ranks.results as Array<{ id: number; name: string; role_id: string; sort_order: number }>
   const reqMain = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts FROM rank_requirements_main').all()
-  const reqAlt = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts, tuning_contracts FROM rank_requirements_alt').all()
+  const reqAlt = await c.env.DB.prepare('SELECT rank_from, rank_to, family_contracts, tuning_contracts, require_surname_change FROM rank_requirements_alt').all()
   const mainMap: Record<string, number> = {}
   for (const r of reqMain.results as Array<{ rank_from: number; rank_to: number; family_contracts: number }>) {
     mainMap[`${r.rank_from}->${r.rank_to}`] = r.family_contracts
   }
-  const altMap: Record<string, { family_contracts: number; tuning_contracts: number }> = {}
-  for (const r of reqAlt.results as Array<{ rank_from: number; rank_to: number; family_contracts: number; tuning_contracts: number }>) {
+  const altMap: Record<string, { family_contracts: number; tuning_contracts: number; require_surname_change: number }> = {}
+  for (const r of reqAlt.results as Array<{ rank_from: number; rank_to: number; family_contracts: number; tuning_contracts: number; require_surname_change: number }>) {
     altMap[`${r.rank_from}->${r.rank_to}`] = r
   }
 
   const syncedTotals = await c.env.DB.prepare(
-    `SELECT discord_id, family_total, tuning_total FROM users WHERE guild_id = ?`
+    `SELECT discord_id, family_total, tuning_total, surname_changed FROM users WHERE guild_id = ?`
   ).bind(guildId).all()
   const famCounts = await c.env.DB.prepare(
     `SELECT discord_id, COUNT(*) as c FROM contracts WHERE guild_id = ? AND status = 'approved'
@@ -724,10 +726,12 @@ guilds.get('/:guildId/leaderboard', async (c) => {
   const famMap: Record<string, number> = {}
   for (const r of famCounts.results as Array<{ discord_id: string; c: number }>) famMap[r.discord_id] = r.c
   const perMap: Record<string, number> = {}
+  const surnameMap: Record<string, boolean> = {}
   for (const r of perCounts.results as Array<{ discord_id: string; c: number }>) perMap[r.discord_id] = r.c
-  for (const r of syncedTotals.results as Array<{ discord_id: string; family_total: number; tuning_total: number }>) {
+  for (const r of syncedTotals.results as Array<{ discord_id: string; family_total: number; tuning_total: number; surname_changed: number }>) {
     famMap[r.discord_id] = Number(r.family_total || 0)
     perMap[r.discord_id] = Number(r.tuning_total || 0)
+    surnameMap[r.discord_id] = !!Number(r.surname_changed || 0)
   }
 
   const sorted = [...rankRows].sort((a, b) => a.sort_order - b.sort_order)
@@ -739,15 +743,19 @@ guilds.get('/:guildId/leaderboard', async (c) => {
       }
     }
     let next: typeof rankRows[0] | null = null
-    let need: { family: number | null; personal: number | null } = { family: null, personal: null }
+    let need: { family: number | null; personal: number | null; surname: boolean } = {
+      family: null, personal: null, surname: false,
+    }
     if (best) {
       const idx = sorted.findIndex((r) => r.id === best!.id)
       const nx = sorted[idx + 1]
       if (nx) {
         next = nx
+        const alt = altMap[`${best.id}->${nx.id}`]
         need = {
           family: mainMap[`${best.id}->${nx.id}`] ?? null,
-          personal: altMap[`${best.id}->${nx.id}`]?.tuning_contracts ?? null,
+          personal: alt?.tuning_contracts ?? null,
+          surname: !!Number(alt?.require_surname_change || 0),
         }
       }
     }
@@ -764,6 +772,8 @@ guilds.get('/:guildId/leaderboard', async (c) => {
       family_need: need.family,
       personal_done: perMap[m.user.id] || 0,
       personal_need: need.personal,
+      surname_required: need.surname,
+      surname_changed: !!surnameMap[m.user.id],
     }
   })
   board.sort((a, b) => b.rank_order - a.rank_order || b.family_done - a.family_done)
