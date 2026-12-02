@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { ReactNode, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import ThemeToggle from '@/components/ThemeToggle';
@@ -15,11 +15,18 @@ import {
   ClipboardList,
   User,
   BookOpen,
+  Banknote,
+  ChevronDown,
 } from 'lucide-react';
-import { useState } from 'react';
 
 interface Props {
   children: ReactNode;
+}
+
+interface NavItem {
+  name: string;
+  href: string;
+  icon: typeof LayoutDashboard;
 }
 
 export default function OwnerLayout({ children }: Props) {
@@ -27,15 +34,25 @@ export default function OwnerLayout({ children }: Props) {
   const { user, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const navigation = [
+  const isItemActive = (href: string) =>
+    location.pathname === href || location.pathname.startsWith(`${href}/`);
+
+  const mainItems: NavItem[] = [
     { name: 'Дашборд', href: '/', icon: LayoutDashboard },
+    { name: 'Профиль', href: '/profile', icon: User },
     { name: 'Серверы', href: '/guilds', icon: Server },
     { name: 'Витрина', href: '/owner/showcase', icon: Megaphone },
     { name: 'Заявки', href: '/applications', icon: ClipboardList },
-    { name: 'Настройки', href: '/settings', icon: Settings },
-    { name: 'Профиль', href: '/profile', icon: User },
     { name: 'Документация', href: '/docs', icon: BookOpen },
   ];
+
+  const settingsItems: NavItem[] = [
+    { name: 'Настройки', href: '/owner/settings', icon: Settings },
+    { name: 'Выплаты', href: '/prices', icon: Banknote },
+  ];
+
+  const settingsActive = settingsItems.some((item) => isItemActive(item.href));
+  const [settingsOpen, setSettingsOpen] = useState(settingsActive);
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-dark-900">
@@ -79,10 +96,10 @@ export default function OwnerLayout({ children }: Props) {
           </div>
 
           {/* Navigation */}
-          <nav className="flex-1 p-4 space-y-1">
-            {navigation.map((item) => {
+          <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+            {mainItems.map((item) => {
               const Icon = item.icon;
-              const isActive = location.pathname === item.href;
+              const isActive = isItemActive(item.href);
 
               return (
                 <Link
@@ -101,6 +118,51 @@ export default function OwnerLayout({ children }: Props) {
                 </Link>
               );
             })}
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((open) => !open)}
+                aria-expanded={settingsOpen}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                  settingsActive
+                    ? 'text-primary-600 dark:text-primary-400'
+                    : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-dark-700'
+                }`}
+              >
+                <Settings size={20} />
+                <span className="font-medium">Настройки</span>
+                <ChevronDown
+                  size={16}
+                  className={`ml-auto transition-transform duration-200 ${settingsOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {settingsOpen && (
+                <div className="mt-1 ml-4 pl-2 space-y-1 border-l border-gray-200 dark:border-dark-700">
+                  {settingsItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = isItemActive(item.href);
+
+                    return (
+                      <Link
+                        key={item.name}
+                        to={item.href}
+                        onClick={() => setSidebarOpen(false)}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`nav-switch flex items-center gap-3 pl-3 pr-2 py-2 rounded-lg text-sm transition-all duration-200 ${
+                          isActive
+                            ? 'bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-400 nav-switch-active'
+                            : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-dark-700'
+                        }`}
+                      >
+                        <Icon size={18} />
+                        <span>{item.name}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </nav>
 
           {/* Logout */}

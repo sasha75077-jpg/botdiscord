@@ -1,12 +1,20 @@
 import { DurableObject } from 'cloudflare:workers'
 
 // Мост к локальному API. Браузер ходит на прежний адрес Worker, Worker
-// пересылает запрос через WebSocket на компьютер с site.db и получает ответ.
-// Исходящее соединение инициирует компьютер — туннель и домен не нужны.
+// кладёт запрос в очередь, а компьютер забирает его обычным HTTPS-опросом
+// и присылает результат. Так нет WebSocket, который рвётся при выгрузке DO.
 
 type Pending = {
   resolve: (response: Response) => void
   timeout: ReturnType<typeof setTimeout>
+}
+
+type QueuedRequest = {
+  id: string
+  method: string
+  path: string
+  headers: Record<string, string>
+  body: string
 }
 
 function json(body: unknown, status = 200): Response {
@@ -17,35 +25,50 @@ function json(body: unknown, status = 200): Response {
 }
 
 export class LocalRelay extends DurableObject {
-  private sockets = new Set<WebSocket>()
+  private queue: QueuedRequest[] = []
   private pending = new Map<string, Pending>()
+  private lastPollAt = 0
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
 
-    if (request.headers.get('Upgrade') === 'websocket') {
-      const pair = new WebSocketPair()
-      const client = pair[0]
-      const server = pair[1]
-      this.ctx.acceptWebSocket(server)
-      this.sockets.add(server)
-      return new Response(null, { status: 101, webSocket: client })
+    // Агент опрашивает Worker раз в секунду — по этому признаку сайт понимает,
+    // что компьютер включён и база доступна.
+    if (url.pathname === '/status') {
+      return json({ connected: Date.now() - this.lastPollAt < 5_000 })
     }
 
-    if (url.pathname === '/status') {
-      return json({ connected: this.sockets.size > 0 })
+    if (url.pathname === '/poll') {
+      this.lastPollAt = Date.now()
+      const requests = this.queue
+      this.queue = []
+      return json({ requests })
+    }
+
+    if (url.pathname === '/result' && request.method === 'POST') {
+      const data = (await request.json()) as {
+        id: string
+        status: number
+        headers: Record<string, string>
+        bodyB64: string
+      }
+      const id = String(data.id || '')
+      const pending = this.pending.get(id)
+      if (pending) {
+        this.pending.delete(id)
+        const bytes = data.bodyB64
+          ? Uint8Array.from(atob(data.bodyB64), (ch) => ch.charCodeAt(0))
+          : null
+        pending.resolve(new Response(bytes, {
+          status: Number(data.status) || 200,
+          headers: data.headers || { 'Content-Type': 'application/json; charset=utf-8' },
+        }))
+      }
+      return json({ ok: true })
     }
 
     if (url.pathname === '/call' && request.method === 'POST') {
-      if (this.sockets.size === 0) {
-        return json({ error: 'Локальный API не подключён' }, 503)
-      }
-      const payload = (await request.json()) as {
-        method: string
-        path: string
-        headers: Record<string, string>
-        body: string
-      }
+      const payload = (await request.json()) as Omit<QueuedRequest, 'id'>
       const id = crypto.randomUUID()
       return await new Promise<Response>((resolve) => {
         const timeout = setTimeout(() => {
@@ -59,46 +82,10 @@ export class LocalRelay extends DurableObject {
             resolve(response)
           },
         })
-        const socket = this.sockets.values().next().value as WebSocket | undefined
-        try {
-          socket!.send(JSON.stringify({ type: 'request', id, ...payload }))
-        } catch {
-          this.pending.delete(id)
-          clearTimeout(timeout)
-          resolve(json({ error: 'Соединение с локальным API разорвано' }, 503))
-        }
+        this.queue.push({ id, ...payload })
       })
     }
 
     return json({ error: 'Not found' }, 404)
-  }
-
-  webSocketMessage(_socket: WebSocket, message: ArrayBuffer | string): void {
-    let data: any
-    try {
-      data = JSON.parse(typeof message === 'string' ? message : new TextDecoder().decode(message))
-    } catch {
-      return
-    }
-    if (data?.type !== 'response' || !data.id) return
-    const pending = this.pending.get(String(data.id))
-    if (!pending) return
-    this.pending.delete(String(data.id))
-
-    const bytes = data.bodyB64
-      ? Uint8Array.from(atob(String(data.bodyB64)), (ch) => ch.charCodeAt(0))
-      : null
-    pending.resolve(new Response(bytes, {
-      status: Number(data.status) || 200,
-      headers: data.headers || { 'Content-Type': 'application/json; charset=utf-8' },
-    }))
-  }
-
-  webSocketClose(socket: WebSocket): void {
-    this.sockets.delete(socket)
-  }
-
-  webSocketError(socket: WebSocket): void {
-    this.sockets.delete(socket)
   }
 }

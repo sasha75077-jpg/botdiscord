@@ -4,11 +4,17 @@
 //
 // Запуск: node local-api/server.mjs   (слушает 127.0.0.1:8788)
 import http from 'node:http'
+import https from 'node:https'
 import fs from 'node:fs'
 import path from 'node:path'
+import dns from 'node:dns'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import api, { runActivationSweep } from './worker-bundle.mjs'
+
+// У этого провайдера IPv6-адреса Worker не отвечают. Без принудительного
+// IPv4 fetch иногда уходит в потемки и результат не доходит до Worker.
+dns.setDefaultResultOrder('ipv4first')
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.LOCAL_API_PORT || 8788)
@@ -152,26 +158,44 @@ server.listen(PORT, '127.0.0.1', () => {
   }, 60_000)
 })
 
-// Исходящий WebSocket к Worker. Сайт по-прежнему открывает прежний адрес,
-// а Worker пересылает запросы сюда — туннель и постоянный домен не нужны.
+// Опрос Worker: агент забирает запросы сайта и присылает ответы по HTTPS.
+// WebSocket постоянно рвался при выгрузке Durable Object, из-за чего сайт
+// получал 504. Опрос не зависит от времени жизни сокета.
 const RELAY_URL = (cfg.RELAY_URL || 'https://melancholia-api.sasha75077.workers.dev/_relay').replace(/\/$/, '')
 
-async function handleRelayMessage(ws, raw) {
-  let msg
-  try { msg = JSON.parse(String(raw)) } catch { return }
-  if (msg?.type !== 'request') return
+// Встроенный fetch (undici) на этом канале периодически «залипает» на
+// переиспользованном соединении к Cloudflare. Обычный https с новым
+// соединением на каждый запрос работает стабильно.
+const relayAgent = new https.Agent({ keepAlive: false, family: 4, maxSockets: 32 })
 
-  const sendJson = (status, body) => {
-    if (ws.readyState !== WebSocket.OPEN) return
-    ws.send(JSON.stringify({
-      type: 'response',
-      id: msg.id,
-      status,
-      headers: { 'Content-Type': 'application/json; charset=utf-8' },
-      bodyB64: Buffer.from(JSON.stringify(body)).toString('base64'),
-    }))
-  }
+function relayHttps(pathname, { method = 'GET', body, timeoutMs = 5000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(pathname, RELAY_URL)
+    const req = https.request(url, {
+      method,
+      agent: relayAgent,
+      family: 4,
+      timeout: timeoutMs,
+      headers: {
+        Accept: 'application/json',
+        'Cache-Control': 'no-cache',
+        ...(body !== undefined
+          ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }
+          : {}),
+      },
+    }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => resolve({ status: res.statusCode || 0, text: Buffer.concat(chunks).toString('utf8') }))
+    })
+    req.setTimeout(timeoutMs, () => req.destroy(new Error('timeout')))
+    req.on('error', reject)
+    if (body !== undefined) req.write(body)
+    req.end()
+  })
+}
 
+async function runLocalRequest(msg) {
   try {
     const url = new URL(msg.path || '/', `http://127.0.0.1:${PORT}`)
     const method = String(msg.method || 'GET')
@@ -185,73 +209,69 @@ async function handleRelayMessage(ws, raw) {
     })
     const response = await api.fetch(request, env, ctx)
     const buffer = Buffer.from(await response.arrayBuffer())
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({
-        type: 'response',
-        id: msg.id,
-        status: response.status,
-        headers: Object.fromEntries(response.headers.entries()),
-        bodyB64: buffer.toString('base64'),
-      }))
+    return {
+      id: msg.id,
+      status: response.status,
+      headers: Object.fromEntries(response.headers.entries()),
+      bodyB64: buffer.toString('base64'),
     }
   } catch (e) {
-    sendJson(500, { error: String(e?.message || e).slice(0, 300) })
-  }
-}
-
-let relaySocket = null
-let reconnectTimer = null
-
-function scheduleReconnect() {
-  if (reconnectTimer) return
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null
-    connectRelay()
-  }, 5000)
-}
-
-function connectRelay() {
-  if (!env.SYNC_SECRET) {
-    console.log('[relay] SYNC_SECRET пуст — мост к сайту выключен')
-    return
-  }
-  const url = `${RELAY_URL}?secret=${encodeURIComponent(env.SYNC_SECRET)}`
-  let ws
-  try {
-    ws = new WebSocket(url)
-  } catch (e) {
-    console.error('[relay] не удалось создать соединение:', e)
-    scheduleReconnect()
-    return
-  }
-  relaySocket = ws
-  ws.onopen = () => console.log('[relay] подключено — сайт использует локальную базу')
-  ws.onmessage = (event) => {
-    handleRelayMessage(ws, event.data).catch((e) => console.error('[relay]', e))
-  }
-  ws.onerror = () => console.error('[relay] ошибка соединения с Worker')
-  ws.onclose = () => {
-    if (relaySocket === ws) relaySocket = null
-    console.log('[relay] соединение закрыто, повтор через 5 сек')
-    scheduleReconnect()
-  }
-}
-
-connectRelay()
-
-// После перезаливки Worker старый WebSocket может остаться «открытым»
-// только на стороне компьютера. Проверяем, видит ли его Worker.
-setInterval(async () => {
-  if (!env.SYNC_SECRET || !relaySocket) return
-  try {
-    const url = `${RELAY_URL}/status?secret=${encodeURIComponent(env.SYNC_SECRET)}`
-    const response = await fetch(url, { cache: 'no-store' })
-    const data = await response.json()
-    if (!data.connected) {
-      console.log('[relay] Worker не видит соединение, переподключаемся')
-      relaySocket.close()
+    return {
+      id: msg.id,
+      status: 500,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      bodyB64: Buffer.from(JSON.stringify({ error: String(e?.message || e).slice(0, 300) })).toString('base64'),
     }
+  }
+}
+
+let polling = false
+
+// Один «зависший» HTTPS-запрос не должен парализовать весь опрос: иначе
+// Worker дожидается 15 секунд и сайт показывает 504/«отмену».
+async function postRelayResult(secret, result) {
+  const body = JSON.stringify(result)
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await relayHttps(`/result?secret=${secret}`, { method: 'POST', body })
+      if (response.status >= 200 && response.status < 300) return
+      console.error('[relay] result', result.id, 'HTTP', response.status, response.text.slice(0, 200))
+    } catch (e) {
+      console.error('[relay] result', result.id, 'attempt', attempt + 1, String(e?.message || e).slice(0, 200))
+      // Повторим: Durable Object идемпотентен — повторный result просто ok.
+    }
+  }
+  console.error('[relay] не удалось отправить результат', result.id)
+}
+
+async function relayPoll() {
+  if (!env.SYNC_SECRET || polling) return
+  polling = true
+  const secret = encodeURIComponent(env.SYNC_SECRET)
+  let requests = []
+  try {
+    const response = await relayHttps(`/poll?secret=${secret}`)
+    if (response.status !== 200) return
+    requests = (JSON.parse(response.text).requests || [])
   } catch {
-    // Временная ошибка сети — следующий цикл всё проверит.
+    // Worker временно недоступен — следующий опрос всё подберёт.
+    return
+  } finally {
+    polling = false
   }
-}, 20_000)
+
+  // Освобождаем опрос ДО обработки: даже медленный ответ не сорвёт следующие
+  // запросы. Дашборд шлёт пачку сразу — выполняем её параллельно.
+  await Promise.allSettled(requests.map(async (msg) => {
+    const result = await runLocalRequest(msg)
+    await postRelayResult(secret, result)
+  }))
+}
+
+if (env.SYNC_SECRET) {
+  console.log('[relay] опрос Worker включён — сайт использует локальную базу')
+  relayPoll()
+  setInterval(relayPoll, 500)
+} else {
+  console.log('[relay] SYNC_SECRET пуст — мост к сайту выключен')
+}

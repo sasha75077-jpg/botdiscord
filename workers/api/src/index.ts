@@ -72,8 +72,30 @@ app.get('/_relay/status', async (c) => {
   return stub.fetch('https://relay/status')
 })
 
-// Локальный агент подключается сюда по WebSocket. Через него идут запросы
-// сайта, когда база живёт на компьютере.
+// Агент на компьютере забирает отсюда запросы сайта и присылает ответы.
+app.get('/_relay/poll', async (c) => {
+  if (!c.env.SYNC_SECRET || c.req.query('secret') !== c.env.SYNC_SECRET) {
+    return c.json({ error: 'Forbidden' }, 403)
+  }
+  if (!c.env.LOCAL_RELAY) return c.json({ error: 'Relay not configured' }, 503)
+  const stub = c.env.LOCAL_RELAY.get(c.env.LOCAL_RELAY.idFromName('panel-agent'))
+  return stub.fetch('https://relay/poll')
+})
+
+app.post('/_relay/result', async (c) => {
+  if (!c.env.SYNC_SECRET || c.req.query('secret') !== c.env.SYNC_SECRET) {
+    return c.json({ error: 'Forbidden' }, 403)
+  }
+  if (!c.env.LOCAL_RELAY) return c.json({ error: 'Relay not configured' }, 503)
+  const stub = c.env.LOCAL_RELAY.get(c.env.LOCAL_RELAY.idFromName('panel-agent'))
+  return stub.fetch('https://relay/result', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: await c.req.text(),
+  })
+})
+
+// Оставлено для совместимости со старым агентом (WebSocket).
 app.all('/_relay', async (c) => {
   if (!c.env.SYNC_SECRET || c.req.query('secret') !== c.env.SYNC_SECRET) {
     return c.json({ error: 'Forbidden' }, 403)

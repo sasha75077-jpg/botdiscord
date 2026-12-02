@@ -58,9 +58,6 @@ class MyBot(commands.Bot):
         await self.load_extension("cogs.cooldowns")
         print("[LOADED] cogs.cooldowns")
 
-        await self.load_extension("cogs.bonus_reminder")
-        print("[LOADED] cogs.bonus_reminder")
-
         await self.load_extension("cogs.settings")
         print("[LOADED] cogs.settings")
 

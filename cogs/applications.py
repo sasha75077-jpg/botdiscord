@@ -584,9 +584,6 @@ class ApplicationsCog(commands.Cog):
         if not self.site_poll_loop.is_running():
             self.site_poll_loop.start()
 
-        if not self.nudge_loop.is_running():
-            self.nudge_loop.start()
-
         if not self._did_rescan:
             self._did_rescan = True
             try:
@@ -992,42 +989,6 @@ class ApplicationsCog(commands.Cog):
 
     @site_poll_loop.before_loop
     async def _before_poll(self):
-        await self.bot.wait_until_ready()
-
-    @tasks.loop(minutes=10)
-    async def nudge_loop(self):
-        try:
-            rows = await fetch_all(
-                "SELECT * FROM applications WHERE status IN ('PENDING','CLAIMED') "
-                "AND claimed_by IS NOT NULL AND claimed_by != '' AND nudged_at IS NULL"
-            )
-        except Exception as e:
-            print(f"[ApplicationsCog] nudge warn fetch: {e}")
-            return
-        now = datetime.now(timezone.utc)
-        for row in rows:
-            try:
-                ts = _parse_ts(row.get("claimed_at"))
-                if not ts or (now - ts).total_seconds() < 600:
-                    continue
-                guild = await find_guild_for_channel(self.bot, int(row["log_channel_id"])) if row.get("log_channel_id") else None
-                if guild is None:
-                    continue
-                thread = guild.get_thread(int(row["thread_id"])) if row.get("thread_id") else None
-                if thread is None:
-                    continue
-                link = ""
-                if row.get("site_id"):
-                    link = f"\nhttps://botdiscord-87a.pages.dev/applications/{row['site_id']}"
-                await thread.send(
-                    f"⏰ <@{row['claimed_by']}> ты взял заявку 10 минут назад, но решения нет.{link}")
-                await execute("UPDATE applications SET nudged_at=? WHERE id=?",
-                              (now_iso(), row["id"]))
-            except Exception as e:
-                print(f"[ApplicationsCog] nudge warn: {e}")
-
-    @nudge_loop.before_loop
-    async def _before_nudge(self):
         await self.bot.wait_until_ready()
 
     async def _poll_guild(self, guild: discord.Guild):

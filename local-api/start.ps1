@@ -10,27 +10,59 @@ if (-not $nodeCmd) {
 $nodeExe = $nodeCmd.Source
 
 # Python is resolved dynamically so the whole folder can be copied to another PC.
+# Важно: обычный `python` может указывать на свежий интерпретатор без
+# зависимостей проекта. Выбираем первый Python, в котором есть discord.py.
 $pythonExe = $null
 $pythonArgs = @()
 $venvPython = Join-Path $root '.venv\Scripts\python.exe'
-if (Test-Path $venvPython) {
-  $pythonExe = $venvPython
-  $pythonArgs = @('main.py')
-} else {
-  $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-  if ($pythonCmd) {
-    $pythonExe = $pythonCmd.Source
-    $pythonArgs = @('main.py')
-  } else {
-    $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
-    if ($pyLauncher) {
-      $pythonExe = $pyLauncher.Source
-      $pythonArgs = @('-3', 'main.py')
-    }
+
+$pythonCandidates = New-Object System.Collections.Generic.List[object]
+function Add-PythonCandidate([string]$exe, [string[]]$prefix = @(), [string]$label = '') {
+  if (-not $exe -or -not (Test-Path $exe)) { return }
+  $full = [System.IO.Path]::GetFullPath($exe)
+  foreach ($c in $pythonCandidates) {
+    if ($c.Full -eq $full -and (($c.Prefix -join ' ') -eq ($prefix -join ' '))) { return }
   }
+  $pythonCandidates.Add([pscustomobject]@{ Exe = $full; Prefix = $prefix; Full = $full; Label = $label })
 }
-if (-not $pythonExe) {
-  Write-Host 'ERROR: Python not found. Install Python 3.11+ or create .venv.'
+
+Add-PythonCandidate $venvPython @() '.venv'
+foreach ($p in @(
+  (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python314\python.exe'),
+  (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'),
+  'C:\Python314\python.exe',
+  'C:\Python313\python.exe'
+)) {
+  Add-PythonCandidate $p @() 'known path'
+}
+Get-Command python -All -ErrorAction SilentlyContinue | ForEach-Object {
+  Add-PythonCandidate $_.Source @() 'PATH'
+}
+$pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+if ($pyLauncher) {
+  Add-PythonCandidate $pyLauncher.Source @('-3') 'py launcher'
+}
+
+$chosen = $null
+foreach ($candidate in $pythonCandidates) {
+  try {
+    $testArgs = @($candidate.Prefix) + @('-c', 'import discord')
+    & $candidate.Exe @testArgs 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+      $chosen = $candidate
+      break
+    }
+  } catch { }
+}
+
+if ($chosen) {
+  $pythonExe = $chosen.Exe
+  $pythonArgs = @($chosen.Prefix) + @('main.py')
+  Write-Host ("Python: $pythonExe ($($chosen.Label))")
+} else {
+  $message = 'ERROR: Python with discord.py not found. Install dependencies: pip install -r requirements.txt'
+  Write-Host $message
+  Add-Content -Path (Join-Path $logs 'startup.log') -Value ("[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $message)
   exit 1
 }
 
